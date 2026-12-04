@@ -7,6 +7,7 @@
 
 //! Zip extraction.
 
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::{self, BufReader, Read};
 use std::path::Path;
@@ -19,8 +20,9 @@ use crate::{Error, Result};
 
 /// Extracts the files whose names `wanted` accepts, up to `max_bytes` in total.
 ///
-/// If any of them has an unsafe path or is a link, nothing is written. Empty
-/// folders are not created. This blocks, so call it off the async threads.
+/// If any of them has an unsafe path, is a link, or has the same name as another
+/// when case is ignored, nothing is written. Empty folders are not created.
+/// This blocks, so call it off the async threads.
 pub fn extract_zip(
     archive: &Path,
     dest: &Path,
@@ -30,13 +32,15 @@ pub fn extract_zip(
     let mut zip = ZipArchive::new(BufReader::new(File::open(archive)?))?;
 
     let mut targets = Vec::new();
+    let mut names = HashSet::new();
     for index in 0..zip.len() {
         let entry = zip.by_index_raw(index)?;
         let name = entry.name()?;
         if entry.is_dir() || !wanted(&name) {
             continue;
         }
-        if !entry.is_file() {
+        // Names differing only by case are one file on Windows and macOS.
+        if !entry.is_file() || !names.insert(name.to_lowercase()) {
             return Err(Error::UnsafePath(name.into_owned()));
         }
         targets.push((index, safe_join(dest, &name)?));
@@ -106,6 +110,17 @@ mod tests {
             assert!(!out.exists(), "{name}");
             assert!(!dir.path().join("evil.txt").exists(), "{name}");
         }
+    }
+
+    #[test]
+    fn names_that_differ_only_by_case_are_refused() {
+        let dir = TestDir::new();
+        let zip = make_zip(&dir, &[("a/Mod.jar", b"1"), ("A/mod.jar", b"2")], None);
+        let out = dir.path().join("out");
+        let result = extract_zip(&zip, &out, 100, |_| true);
+
+        assert!(matches!(result, Err(Error::UnsafePath(_))));
+        assert!(!out.exists());
     }
 
     #[test]

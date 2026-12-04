@@ -72,6 +72,15 @@ Notes on this table:
   - **Modrinth App** for features and its Rust backend (GPL-3.0, Tauri and Vue, so the Vue UI is a design reference, not reusable code).
   - **Prism Launcher** as a model for lightness only. It is native C++, so there is no code to reuse.
 
+## Platforms
+
+Obscure supports Windows, macOS, and Linux, each on x86_64 and aarch64. Every piece of code must work on all of them.
+
+- Code never relies on path case and uses only portable path handling. Case-insensitive name collisions are tested where they can happen.
+- Platform-specific rules for natives and Java are tested for every operating system and CPU.
+- `cargo deny check` covers all six targets.
+- GitHub Actions runs fmt, clippy, test, and deny on all three systems. No workflow step sends data anywhere outside GitHub.
+
 ## Features
 
 | Area | Decision |
@@ -134,6 +143,8 @@ Notes on this table:
    - Apple Silicon and ARM Windows need the Intel runtime under emulation for Minecraft 1.18.2 and older.
    - 32-bit systems stop at Minecraft 1.20.4 on Windows and 1.16.5 on Linux.
 9. **Memory outliers:** one of six Freya spike runs used far more memory than the others (up to about 109 MB), and the cause is unknown. Investigate once the real UI exists.
+10. **Freya on macOS and Linux:** verify its behavior and memory there, including Wayland and X11, once the real UI exists. The spike measured Windows only.
+11. **Release packaging and signing:** decide how to package and sign releases on each platform.
 
 ## Suggested build order
 

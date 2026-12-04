@@ -43,6 +43,15 @@ The Modrinth API User-Agent is generic: app name and version only, nothing per-u
 - `obscure-core` must never depend on any UI crate or UI toolkit.
 - Long operations (installs, updates, duplication, downloads) are tasks in one queue with ID, type, name, state, progress, and timestamp. UI progress updates are throttled to about 10 per second.
 
+## Platforms
+
+Obscure supports Windows, macOS, and Linux, each on x86_64 and aarch64. Every piece of code must work on all of them.
+
+- Never rely on path case, and use only portable path handling. Test case-insensitive name collisions where they can happen.
+- Test platform-specific rules for natives and Java for every operating system and CPU, not only the one running the tests.
+- `cargo deny check` must cover all six targets.
+- CI runs fmt, clippy, test, and deny on all three systems. No workflow step may send data anywhere outside GitHub.
+
 ## Memory rules
 
 - Target: stay near OneClient's footprint, roughly 40 to 60 MB. The Freya spike measured about 36 MB idle and about 69 MB after scrolling a full screenshots grid.
