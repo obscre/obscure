@@ -38,12 +38,14 @@ The Modrinth API User-Agent is generic: app name and version only, nothing per-u
 - Cargo workspace.
   - `obscure-core`: auth, manifests, downloads, Java management, mod loaders, launch command, Modrinth client, instances, task queue.
   - `obscure-cli`: thin CLI over the core, used for testing before any UI exists.
-  - UI crate: added later. The toolkit (Slint, iced, or Freya) is **undecided** until a spike compares them. Do not pick one or add any UI dependency without being asked.
+  - UI crate: added later, when asked. It uses **Freya**, pinned to exactly `=0.5.4` with the `engine` feature (see `docs/SPIKE.md`). Do not add Freya or any other UI dependency to `Cargo.toml` before then. Slint and iced are not used.
+  - Modals use real backdrop blur.
 - `obscure-core` must never depend on any UI crate or UI toolkit.
 - Long operations (installs, updates, duplication, downloads) are tasks in one queue with ID, type, name, state, progress, and timestamp. UI progress updates are throttled to about 10 per second.
 
 ## Memory rules
 
+- Target: stay near OneClient's footprint, roughly 40 to 60 MB. The Freya spike measured about 36 MB idle and about 69 MB after scrolling a full screenshots grid.
 - Virtualize long lists. Never hold full-size images in memory: use cached thumbnails (about 400 px) for visible items only.
 - Build modals, the skin preview, and the task panel when opened. Free them when closed.
 - One shared `reqwest` client with `rustls`. Keep Tokio worker threads low.

@@ -65,7 +65,7 @@ Notes on this table:
 - **Two layers:**
   - `obscure-core`: Microsoft auth, version manifests, downloads, Java management, mod loaders, launch command building, Modrinth API client, instance management, and a task queue.
   - A UI crate on top of it. The core stays UI-agnostic and is testable from a CLI first.
-- **UI toolkit: undecided.** Slint is declarative and light. iced gives more control over custom rendering such as the 3D skin preview and background blur. Freya is what OneClient uses, so its components could be adapted, but its memory use is not measured yet. The choice comes after a spike, and no UI dependency is added before then.
+- **UI toolkit: Freya**, pinned to exactly `=0.5.4` (the version OneLauncher uses) with the `engine` feature. Slint and iced are not used. The spike results are in `docs/SPIKE.md`. Freya is added to `Cargo.toml` only when the UI crate is created.
 - **Java version:** Obscure uses the version Mojang lists for each Minecraft version. Minecraft 1.6.1 to 1.6.4 and some old snapshots list none, so Obscure uses Java 8 for them.
 - **Sources:**
   - **OneClient** for the look (GPL-3.0, Rust backend, repository named OneLauncher).
@@ -104,6 +104,7 @@ Notes on this table:
 
 ## Memory and performance
 
+- **Target:** stay near OneClient's footprint, roughly 40 to 60 MB. The Freya spike measured about 36 MB idle and about 69 MB after scrolling a full screenshots grid (Private Working Set).
 - Task Manager figures for Tauri apps are misleading, because the UI runs in separate webview processes. Compare the whole process tree by Private Working Set.
 - Screenshots use small cached thumbnails (about 400 px) loaded only for visible items. Full-size images are never held in memory.
 - Lists are virtualized.
@@ -121,10 +122,10 @@ Notes on this table:
 
 ## Open decisions
 
-1. **UI toolkit:** Slint, iced, or Freya, decided after a spike.
+1. **UI toolkit (resolved):** Freya `=0.5.4`. Slint and iced are not used.
 2. **Core audit:** check how cleanly OneClient's and Modrinth's Rust cores separate from Tauri, and find accounts, ads, analytics, and crash reporting to remove.
 3. **3D skin preview:** a wgpu model, or a flat front and back preview first.
-4. **Modal blur:** real backdrop blur, or a dimmed overlay as a fallback.
+4. **Modal blur (resolved):** real backdrop blur, which worked in the Freya spike.
 5. **Failed-task badge:** quiet by default, or a badge on the download icon.
 6. **Update checks:** manual only, or an opt-in automatic check.
 7. **Java source (resolved):** Mojang's own Java runtimes. Adoptium and GitHub are not used for Java.
@@ -132,6 +133,7 @@ Notes on this table:
    - ARM Linux has no Mojang runtime, so users install Java themselves.
    - Apple Silicon and ARM Windows need the Intel runtime under emulation for Minecraft 1.18.2 and older.
    - 32-bit systems stop at Minecraft 1.20.4 on Windows and 1.16.5 on Linux.
+9. **Memory outliers:** one of six Freya spike runs used far more memory than the others (up to about 109 MB), and the cause is unknown. Investigate once the real UI exists.
 
 ## Suggested build order
 
