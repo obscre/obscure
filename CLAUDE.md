@@ -95,4 +95,5 @@ Run `fmt`, `clippy`, `test`, and `cargo deny check` before saying a task is done
 - Start each task by stating the plan briefly, then make small, reviewable changes.
 - Do not add a dependency without saying why. Prefer fewer, smaller dependencies.
 - If something is ambiguous or touches a principle above, ask instead of guessing.
+- Never add `Co-Authored-By`, "Generated with", or `Claude-Session` lines to a commit message.
 - Never log usernames, tokens, full error responses, or other personal data such as paths containing usernames.
