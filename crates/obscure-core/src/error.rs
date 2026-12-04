@@ -22,6 +22,15 @@ pub enum Error {
     #[error("unsafe path refused: {0:?}")]
     UnsafePath(String),
 
+    #[error("the folder name is not valid Unicode")]
+    PathNotUnicode,
+
+    #[error("invalid version file: {0}")]
+    Json(#[from] serde_json::Error),
+
+    #[error("no value for the placeholder {0:?}")]
+    UnresolvedPlaceholder(String),
+
     #[error("not a SHA-1 or SHA-512 hash")]
     InvalidChecksum,
 

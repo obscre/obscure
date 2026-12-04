@@ -15,3 +15,4 @@ Obscure is licensed under GPL-3.0-only. This file lists every file or function a
 | `crates/obscure-core/src/archive.rs` | `packages/polyio/src/archive.rs` | `54c013f995e5b0bcad392789d17b8754576690fa` | Filtered zip extraction with a size limit |
 | `crates/obscure-core/src/net/client.rs` | `packages/oneclient_net/src/service.rs` | `54c013f995e5b0bcad392789d17b8754576690fa` | Client setup, parallel request limit, `Retry-After` handling |
 | `crates/obscure-core/src/net/download.rs` | `packages/oneclient_net/src/download.rs` | `54c013f995e5b0bcad392789d17b8754576690fa` | Verified downloads and the rules for retrying them |
+| `crates/obscure-core/src/launch/arguments.rs` | `packages/oneclient_mc/src/arguments.rs` | `54c013f995e5b0bcad392789d17b8754576690fa` | Building the classpath, JVM arguments, and game arguments |

@@ -1,0 +1,65 @@
+{
+  "id": "modern-test",
+  "type": "release",
+  "mainClass": "net.minecraft.client.main.Main",
+  "assets": "42",
+  "arguments": {
+    "default-user-jvm": [
+      {
+        "rules": [{ "action": "allow", "os": { "name": "windows", "versionRange": { "min": "10.0.1" } } }],
+        "value": ["-XX:+NotForUs"]
+      }
+    ],
+    "game": [
+      "--username", "${auth_player_name}",
+      "--version", "${version_name}",
+      "--gameDir", "${game_directory}",
+      "--assetsDir", "${assets_root}",
+      "--assetIndex", "${assets_index_name}",
+      "--uuid", "${auth_uuid}",
+      "--accessToken", "${auth_access_token}",
+      "--clientId", "${clientid}",
+      "--xuid", "${auth_xuid}",
+      "--versionType", "${version_type}",
+      { "rules": [{ "action": "allow", "features": { "is_demo_user": true } }], "value": "--demo" },
+      {
+        "rules": [{ "action": "allow", "features": { "has_custom_resolution": true } }],
+        "value": ["--width", "${resolution_width}", "--height", "${resolution_height}"]
+      },
+      {
+        "rules": [{ "action": "allow", "features": { "is_quick_play_singleplayer": true } }],
+        "value": ["--quickPlaySingleplayer", "${quickPlaySingleplayer}"]
+      }
+    ],
+    "jvm": [
+      { "rules": [{ "action": "allow", "os": { "name": "osx" } }], "value": ["-XstartOnFirstThread"] },
+      { "rules": [{ "action": "allow", "os": { "name": "windows" } }], "value": "-XX:HeapDumpPath=test.heapdump" },
+      { "rules": [{ "action": "allow", "os": { "arch": "x86" } }], "value": "-Xss1M" },
+      "-Djava.library.path=${natives_directory}",
+      "-Dminecraft.launcher.brand=${launcher_name}",
+      "-cp", "${classpath}"
+    ]
+  },
+  "libraries": [
+    { "name": "org.example:first:1.0", "downloads": { "artifact": { "path": "org/example/first/1.0/first-1.0.jar" } } },
+    {
+      "name": "org.example:gl:1.0:natives-windows",
+      "downloads": { "artifact": { "path": "org/example/gl/1.0/gl-1.0-natives-windows.jar" } },
+      "rules": [{ "action": "allow", "os": { "name": "windows" } }]
+    },
+    {
+      "name": "org.example:gl:1.0:natives-macos-arm64",
+      "downloads": { "artifact": { "path": "org/example/gl/1.0/gl-1.0-natives-macos-arm64.jar" } },
+      "rules": [{ "action": "allow", "os": { "name": "osx" } }]
+    },
+    {
+      "name": "org.example:gl:1.0:natives-linux",
+      "downloads": { "artifact": { "path": "org/example/gl/1.0/gl-1.0-natives-linux.jar" } },
+      "rules": [{ "action": "allow", "os": { "name": "linux" } }]
+    },
+    { "name": "org.example:first:1.0", "downloads": { "artifact": { "path": "org/example/first/1.0/first-1.0.jar" } } }
+  ],
+  "logging": {
+    "client": { "argument": "-Dlog4j.configurationFile=${path}", "type": "log4j2-xml" }
+  }
+}

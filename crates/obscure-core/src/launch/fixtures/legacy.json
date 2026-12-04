@@ -1,0 +1,15 @@
+{
+  "id": "legacy-test",
+  "type": "old_beta",
+  "mainClass": "net.minecraft.client.main.Main",
+  "assets": "legacy",
+  "minecraftArguments": "${auth_player_name} ${auth_session} --gameDir ${game_directory} --assetsDir ${game_assets} --userProperties ${user_properties} --userType ${user_type}",
+  "libraries": [
+    { "name": "org.example:first:1.0", "downloads": { "artifact": { "path": "org/example/first/1.0/first-1.0.jar" } } },
+    {
+      "name": "org.example:platform:1.0",
+      "downloads": { "classifiers": { "natives-windows": { "path": "org/example/platform/1.0/platform-1.0-natives-windows.jar" } } },
+      "natives": { "windows": "natives-windows" }
+    }
+  ]
+}
