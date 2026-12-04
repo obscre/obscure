@@ -1,0 +1,9 @@
+[package]
+name = "obscure-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+obscure-core = { path = "../obscure-core", version = "0.1.0" }
