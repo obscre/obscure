@@ -35,7 +35,7 @@ Every network call is either needed to play or started by the user. The complete
 | Purpose | Endpoint type | When |
 |---|---|---|
 | Microsoft, Xbox, and Minecraft sign-in | Microsoft and Mojang auth services | When the user signs in or refreshes a session |
-| Game versions, libraries, and assets | Mojang's version manifest and CDN | When installing or launching an instance |
+| Game versions, libraries, and assets | Mojang's version manifest and CDN, including `launcher.mojang.com` for older versions | When installing or launching an instance |
 | Skins and capes | Mojang's Minecraft Services API | When the user opens the skin selector or saves a skin |
 | Mod and modpack browsing and downloads | Modrinth's public API | When the user browses or installs content |
 | Java runtimes | Mojang's Java runtimes, from `launchermeta.mojang.com`, `piston-meta.mojang.com`, and `piston-data.mojang.com` | Only if the instance needs a runtime that is not installed |
@@ -45,6 +45,7 @@ Every network call is either needed to play or started by the user. The complete
 
 Notes on this table:
 
+- The exact host list is enforced in code, in `crates/obscure-core/src/net/policy.rs`, and it applies to every redirect too.
 - Modrinth's API terms ask apps to send a User-Agent that identifies them. Obscure sends a fixed, generic one (app name and version only), with no per-user value.
 - Anything that contacts a third party, such as the update check, is either user-initiated or clearly disclosed and off until the user turns it on.
 - Before installing a modpack, Obscure shows which hosts it will contact. Every file is verified against the hashes in the `.mrpack`, and pack files may come only from `cdn.modrinth.com` and the four hosts above. Every other host is blocked.

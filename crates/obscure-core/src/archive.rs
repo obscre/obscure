@@ -54,7 +54,7 @@ pub fn extract_zip(
         let written = io::copy(&mut entry, &mut file)?;
         remaining = remaining
             .checked_sub(written)
-            .ok_or(Error::ArchiveTooLarge { limit: max_bytes })?;
+            .ok_or(Error::TooLarge { limit: max_bytes })?;
         file.commit()?;
     }
     Ok(())
@@ -139,7 +139,7 @@ mod tests {
         extract_zip(&zip, &dir.path().join("exact"), 1200, |_| true).unwrap();
         let small = dir.path().join("small");
         let result = extract_zip(&zip, &small, 1199, |_| true);
-        assert!(matches!(result, Err(Error::ArchiveTooLarge { .. })));
+        assert!(matches!(result, Err(Error::TooLarge { .. })));
         // The file that crossed the limit leaves nothing behind.
         assert_eq!(fs::read_dir(&small).unwrap().count(), 1);
     }

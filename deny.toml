@@ -5,6 +5,15 @@
 
 [graph]
 all-features = true
+# The platforms Obscure supports. Crates used only elsewhere are not checked.
+targets = [
+    "x86_64-pc-windows-msvc",
+    "aarch64-pc-windows-msvc",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+]
 
 [advisories]
 version = 2

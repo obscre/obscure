@@ -9,6 +9,7 @@ pub mod archive;
 mod error;
 pub mod file;
 pub mod hash;
+pub mod net;
 pub mod path;
 #[cfg(test)]
 mod testing;
