@@ -7,7 +7,7 @@ A lightweight, fully native Rust Minecraft launcher with OneClient's look, Modri
 1. **Zero bloat.** If a feature is not needed to install, configure, or launch Minecraft, it is cut.
 2. **No telemetry.** Obscure never collects, sends, or stores analytics about its users.
 3. **No ads.** No advertising, sponsored content, or promotional placements, in any form.
-4. **No Obscure account.** Nothing to sign up for. The only login is Microsoft, which is required to launch the game.
+4. **No Obscure account.** Nothing to sign up for. The only login is Microsoft, which is required to launch the game. There are no offline accounts.
 5. **Native and light.** No webview. Memory is spent only on what is on screen.
 
 ## Identity
@@ -26,6 +26,7 @@ This is a hard requirement, not a setting. Obscure ships without any code path t
 - Advertising, sponsored placements, and affiliate links. The Modrinth App shows ads to free users, and none of that code or its network calls is carried over.
 - Unique install or device identifiers.
 - Silent background network calls.
+- Usernames, tokens, or full error responses in log files.
 
 ### What Obscure does connect to
 
@@ -37,14 +38,19 @@ Every network call is either needed to play or started by the user. The complete
 | Game versions, libraries, and assets | Mojang's version manifest and CDN | When installing or launching an instance |
 | Skins and capes | Mojang's Minecraft Services API | When the user opens the skin selector or saves a skin |
 | Mod and modpack browsing and downloads | Modrinth's public API | When the user browses or installs content |
-| Java runtimes | A public Java distribution such as Adoptium | Only if the instance needs a runtime that is not installed |
+| Java runtimes | Mojang's Java runtimes, from `launchermeta.mojang.com`, `piston-meta.mojang.com`, and `piston-data.mojang.com` | Only if the instance needs a runtime that is not installed |
 | Mod loaders | Official Fabric, Quilt, Forge, or NeoForge servers | When the user installs a loader |
+| Modpack files hosted outside Modrinth | `github.com`, `release-assets.githubusercontent.com` (GitHub's download redirect), `raw.githubusercontent.com`, and `gitlab.com` | Only during a modpack install the user started |
 | Launcher updates | The project's release page | Manual check by default |
 
-Two notes on this table:
+Notes on this table:
 
 - Modrinth's API terms ask apps to send a User-Agent that identifies them. Obscure sends a fixed, generic one (app name and version only), with no per-user value.
 - Anything that contacts a third party, such as the update check, is either user-initiated or clearly disclosed and off until the user turns it on.
+- Before installing a modpack, Obscure shows which hosts it will contact. Every file is verified against the hashes in the `.mrpack`, and pack files may come only from `cdn.modrinth.com` and the four hosts above. Every other host is blocked.
+- Images in mod descriptions load only from `cdn.modrinth.com`. Everything else shows a placeholder.
+- Player heads are drawn from the skin texture, not fetched from a service.
+- These hosts are banned: `mc-heads.net`, `api.mcsrvstat.us`, `launcher-meta.modrinth.com`, `api.azul.com`, and any Sentry, Intercom, or Stripe host.
 
 ### How to keep it true
 
@@ -59,7 +65,8 @@ Two notes on this table:
 - **Two layers:**
   - `obscure-core`: Microsoft auth, version manifests, downloads, Java management, mod loaders, launch command building, Modrinth API client, instance management, and a task queue.
   - A UI crate on top of it. The core stays UI-agnostic and is testable from a CLI first.
-- **UI toolkit: undecided.** Slint is declarative and light. iced gives more control over custom rendering such as the 3D skin preview and background blur.
+- **UI toolkit: undecided.** Slint is declarative and light. iced gives more control over custom rendering such as the 3D skin preview and background blur. Freya is what OneClient uses, so its components could be adapted, but its memory use is not measured yet. The choice comes after a spike, and no UI dependency is added before then.
+- **Java version:** Obscure uses the version Mojang lists for each Minecraft version. Minecraft 1.6.1 to 1.6.4 and some old snapshots list none, so Obscure uses Java 8 for them.
 - **Sources:**
   - **OneClient** for the look (GPL-3.0, Rust backend, repository named OneLauncher).
   - **Modrinth App** for features and its Rust backend (GPL-3.0, Tauri and Vue, so the Vue UI is a design reference, not reusable code).
@@ -106,20 +113,25 @@ Two notes on this table:
 
 ## Legal
 
-- OneClient and the Modrinth App are both GPL-3.0, so **Obscure is GPL-3.0 and open source.** Keep copyright and attribution notices on any copied code.
-- Check each package's own LICENSE before copying from it. Some parts of the Modrinth repository carry different licenses.
+- OneClient and the Modrinth App are both GPL-3.0, so **Obscure is GPL-3.0-only and open source.** Keep copyright and attribution notices on any copied code.
+- Check each package's own LICENSE before copying from it. Some parts of the Modrinth repository carry different licenses. Nothing is copied from `apps/labrinth`, `apps/frontend`, or the unlicensed Modrinth crates listed in `docs/AUDIT.md`.
 - Remove all third-party names, logos, and artwork. Modrinth's branding is all rights reserved, and OneClient's name and presets are theirs.
-- Check the license of OneClient's pixel font before reusing it. Replace it if it is not compatible.
-- Obscure needs its own Azure app registration for Microsoft sign-in, and Mojang approves new apps. Do not reuse another launcher's client ID. Apply early.
+- Do not reuse any font, icon, or image from the reference repos unless its license is verified as GPL-compatible and recorded in ATTRIBUTION.md. The pixel fonts in both repos currently fail this check, so use a new OFL pixel font and new icons.
+- Obscure needs its own Azure app registration for Microsoft sign-in, and Mojang approves new apps. Do not reuse another launcher's client ID, including the one in Modrinth's code. Apply early.
 
 ## Open decisions
 
-1. **UI toolkit:** Slint or iced.
+1. **UI toolkit:** Slint, iced, or Freya, decided after a spike.
 2. **Core audit:** check how cleanly OneClient's and Modrinth's Rust cores separate from Tauri, and find accounts, ads, analytics, and crash reporting to remove.
 3. **3D skin preview:** a wgpu model, or a flat front and back preview first.
 4. **Modal blur:** real backdrop blur, or a dimmed overlay as a fallback.
 5. **Failed-task badge:** quiet by default, or a badge on the download icon.
 6. **Update checks:** manual only, or an opt-in automatic check.
+7. **Java source (resolved):** Mojang's own Java runtimes. Adoptium and GitHub are not used for Java.
+8. **Java gaps:** Mojang's runtimes do not cover every system.
+   - ARM Linux has no Mojang runtime, so users install Java themselves.
+   - Apple Silicon and ARM Windows need the Intel runtime under emulation for Minecraft 1.18.2 and older.
+   - 32-bit systems stop at Minecraft 1.20.4 on Windows and 1.16.5 on Linux.
 
 ## Suggested build order
 
