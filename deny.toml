@@ -1,0 +1,79 @@
+# cargo-deny configuration for Obscure.
+# Run with: cargo deny check
+# Enforces: no telemetry, no crash reporting, no webview, GPL-compatible licenses.
+# The ban list is best-effort. Extend it whenever a new analytics or webview crate turns up.
+
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+yanked = "deny"
+
+[licenses]
+version = 2
+confidence-threshold = 0.9
+# Obscure is GPL-3.0, so permissive licenses and GPL-3.0 are fine.
+# Add others deliberately, after checking GPL-3.0 compatibility.
+allow = [
+    "GPL-3.0-only",
+    "GPL-3.0-or-later",
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "MPL-2.0",
+    "CC0-1.0",
+    "BSL-1.0",
+    "Unicode-3.0",
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+deny = [
+    # --- Crash reporting and error tracking ---
+    { crate = "sentry" },
+    { crate = "sentry-core" },
+    { crate = "sentry-backtrace" },
+    { crate = "sentry-contexts" },
+    { crate = "sentry-panic" },
+    { crate = "sentry-tracing" },
+    { crate = "sentry-tower" },
+    { crate = "bugsnag" },
+    { crate = "rollbar" },
+    { crate = "honeybadger" },
+
+    # --- Analytics and product telemetry ---
+    { crate = "posthog-rs" },
+    { crate = "segment" },
+    { crate = "rudderanalytics" },
+    { crate = "mixpanel" },
+    { crate = "amplitude" },
+    { crate = "plausible" },
+    { crate = "countly" },
+
+    # --- Observability exporters that phone home ---
+    { crate = "opentelemetry-otlp" },
+    { crate = "opentelemetry-jaeger" },
+    { crate = "opentelemetry-zipkin" },
+    { crate = "datadog-statsd" },
+
+    # --- Webview and Tauri: Obscure is fully native ---
+    { crate = "tauri" },
+    { crate = "tauri-runtime" },
+    { crate = "tauri-runtime-wry" },
+    { crate = "wry" },
+    { crate = "webview2-com" },
+    { crate = "webkit2gtk" },
+    { crate = "webview_official" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
