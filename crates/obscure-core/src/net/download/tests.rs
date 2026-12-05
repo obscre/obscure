@@ -13,7 +13,7 @@ use crate::net::client::MAX_PARALLEL;
 use crate::testing::{Server, TestDir, run, send};
 
 const ALLOWED: &str = "cdn.modrinth.com";
-const ALSO_ALLOWED: &str = "api.modrinth.com";
+const ALSO_ALLOWED: &str = "piston-data.mojang.com";
 const MODPACK_ONLY: &str = "github.com";
 const BANNED: &str = "mc-heads.net";
 
@@ -66,8 +66,8 @@ fn a_redirect_from_an_allowed_host_to_a_banned_host_is_refused() {
     let dir = TestDir::new();
     // The banned host would deliver exactly the expected file.
     let server = Server::start(|target, _, stream| match target {
-        "cdn.modrinth.com/start" => redirect(stream, "api.modrinth.com/next"),
-        "api.modrinth.com/next" => redirect(stream, "mc-heads.net/file"),
+        "cdn.modrinth.com/start" => redirect(stream, "piston-data.mojang.com/next"),
+        "piston-data.mojang.com/next" => redirect(stream, "mc-heads.net/file"),
         _ => send(stream, "200 OK", "", b"data"),
     });
     let start = file(&server, "cdn.modrinth.com/start", &dir, "a", b"data");
@@ -77,7 +77,7 @@ fn a_redirect_from_an_allowed_host_to_a_banned_host_is_refused() {
     // Two allowed hops were followed. The third was never sent.
     assert_eq!(
         server.seen(),
-        ["cdn.modrinth.com/start", "api.modrinth.com/next"]
+        ["cdn.modrinth.com/start", "piston-data.mojang.com/next"]
     );
     assert!(is_empty(&dir));
 }

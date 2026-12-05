@@ -9,4 +9,5 @@ mod version;
 
 pub use arguments::{Account, LaunchArguments, LaunchOptions, launch_arguments};
 pub use rules::{Arch, Os, Platform};
+pub(crate) use version::LoaderPatch;
 pub use version::Version;

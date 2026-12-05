@@ -110,13 +110,14 @@ pub fn launch_arguments(
     let use_variable = needs_classpath_variable(platform.os, &classpath);
 
     let mut jvm = select(&version.arguments.jvm, is_allowed);
-    if jvm.is_empty() {
+    if !jvm.contains(&"${classpath}") {
         // Minecraft 1.12.2 and older leave these to the launcher.
-        jvm = vec![
+        let legacy = [
             "-Djava.library.path=${natives_directory}",
             "-cp",
             "${classpath}",
         ];
+        jvm.splice(0..0, legacy);
     }
     if use_variable {
         jvm.retain(|argument| !matches!(*argument, "-cp" | "${classpath}"));

@@ -12,12 +12,16 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 
 use crate::file::write_atomic;
+use crate::loader::Loader;
 use crate::path::safe_join;
 use crate::{Error, Result};
 
 /// The version of the settings format. Files from a newer one are refused,
 /// because saving them would drop what this version does not know.
-pub const SCHEMA: u32 = 1;
+///
+/// Schema 2 gave `loader` its form. Schema 1 files are read as instances
+/// without a loader, and saved as schema 2.
+pub const SCHEMA: u32 = 2;
 pub(super) const FILE: &str = "instance.json";
 
 pub const MAX_NAME: usize = 128;
@@ -91,9 +95,9 @@ pub struct Settings {
     pub name: String,
     /// The Minecraft version ID.
     pub minecraft: String,
-    /// A placeholder until mod loaders are added.
+    /// Fabric or Quilt, if the instance uses one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub loader: Option<String>,
+    pub loader: Option<Loader>,
     /// A file name in the instance's folder.
     #[serde(default)]
     pub icon: Option<String>,
@@ -161,6 +165,9 @@ impl Settings {
         if self.minecraft.is_empty() || self.minecraft.contains(char::is_control) {
             return invalid("the Minecraft version is not valid");
         }
+        if let Some(loader) = &self.loader {
+            loader.check()?;
+        }
         if let Some(icon) = &self.icon
             && (icon.contains(['/', '\\']) || safe_join(Path::new(""), icon).is_err())
         {
@@ -192,14 +199,17 @@ impl Settings {
     }
 }
 
+/// Control characters and the characters that change the direction of text,
+/// which can make a name look like something else.
+pub(crate) fn is_hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
 /// Removes control characters and the characters that change the direction of
 /// text, which can make a name look like something else.
 pub fn clean_name(name: &str) -> Result<String> {
-    let hidden = |c: char| {
-        c.is_control()
-            || matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
-    };
-    let name: String = name.chars().filter(|c| !hidden(*c)).collect();
+    let name: String = name.chars().filter(|c| !is_hidden(*c)).collect();
     let name = name.trim();
     if name.is_empty() {
         return Err(Error::InvalidSettings("the name is empty"));
@@ -216,15 +226,23 @@ pub(super) fn read(folder: &Path, id: &InstanceId) -> Result<Settings> {
     #[derive(Deserialize)]
     struct Schema {
         schema: u32,
+        loader: Option<serde::de::IgnoredAny>,
     }
 
     let json = fs::read(folder.join(FILE))?;
-    let Schema { schema } = serde_json::from_slice(&json)?;
+    let Schema { schema, loader } = serde_json::from_slice(&json)?;
     if schema > SCHEMA {
         return Err(Error::NewerSettings { found: schema });
     }
+    // Schema 1 only had a placeholder, which nothing wrote.
+    if schema < 2 && loader.is_some() {
+        return Err(Error::InvalidSettings(
+            "a schema 1 file cannot name a loader",
+        ));
+    }
     let mut settings: Settings = serde_json::from_slice(&json)?;
     settings.id = id.clone();
+    settings.schema = SCHEMA;
     settings.check()?;
     Ok(settings)
 }

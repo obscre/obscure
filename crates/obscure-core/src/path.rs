@@ -49,7 +49,7 @@ pub fn safe_join(base: &Path, relative: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn is_safe_name(name: &str) -> bool {
+pub(crate) fn is_safe_name(name: &str) -> bool {
     // An empty name means an absolute path or a doubled slash. Windows drops
     // trailing dots and spaces, and this also covers `.` and `..`.
     !name.is_empty()

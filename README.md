@@ -25,6 +25,30 @@ Obscure only connects when you start something or when the game needs it. The co
 
 Every request identifies itself only as `Obscure/<version>`. Once Minecraft is running, it makes its own connections. Minecraft's own telemetry setting is outside Obscure's control.
 
+### Requests for mods and mod loaders
+
+Obscure sends no API key, cookie, or account token to Modrinth, Fabric, or Quilt. It limits itself to Modrinth's published rate limit and waits when Modrinth asks it to.
+
+| Request | When |
+|---|---|
+| `api.modrinth.com/v2/search` with your search text and filters | When you search |
+| `api.modrinth.com/v2/project/<id>`, `/v2/projects`, `/v2/project/<id>/version` (filtered by your instance's Minecraft version and loader), `/v2/version/<id>`, `/v2/versions`, `/v2/tag/category` | When you open a project or install a mod, to choose a version and its dependencies |
+| `cdn.modrinth.com/data/...` | When you install or update a mod. Every file is checked against its SHA-512 hash. |
+| `api.modrinth.com/v2/version_files/update` (see below) | Only when you check for updates |
+| `meta.fabricmc.net/v2/versions/loader/<minecraft>` and `meta.quiltmc.org/v3/versions/loader/<minecraft>` | When you choose a loader version |
+| `meta.fabricmc.net` or `meta.quiltmc.org`, `.../versions/loader/<minecraft>/<loader>/profile/json` | Once, when you install an instance with that loader. The profile is saved and reused. |
+| `maven.fabricmc.net` or `maven.quiltmc.org`: the loader's libraries, and the published `.sha512` file of any library the profile gives no hash for | Once, when you install an instance with that loader |
+
+Obscure requests no other Modrinth path. In particular, it never calls Modrinth's analytics, surveys, announcements, or friends services.
+
+**The update check** sends one request per 50 mods, with a body like this:
+
+```json
+{"hashes":["<sha1 of each mod file>"],"algorithm":"sha1","loaders":["fabric"],"game_versions":["1.21.4"]}
+```
+
+By default, the hashes are only those of mods Obscure installed from Modrinth and that have not changed since. Mods you added by hand are sent only if you ask for them to be checked too. Modrinth can tell from these hashes which mods are in the instance, which is how the check works. The request contains nothing else about you or your computer.
+
 ### Proxies
 
 If the `HTTPS_PROXY` or `ALL_PROXY` environment variable is set, Obscure connects through that proxy, except for hosts in `NO_PROXY`. It ignores the proxy in your system settings. The list above still applies.

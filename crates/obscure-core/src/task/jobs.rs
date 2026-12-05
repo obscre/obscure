@@ -11,6 +11,7 @@ use tokio::task::spawn_blocking;
 
 use super::{Control, Job, Runner, Work};
 use crate::Result;
+use crate::content::install_files;
 use crate::install::{Sources, install_from};
 use crate::instance::Instances;
 use crate::launch::Platform;
@@ -72,12 +73,34 @@ impl Runner for Jobs {
                         &jobs.sources,
                         &jobs.client,
                         &instance.settings.minecraft,
+                        instance.settings.loader.as_ref(),
                         jobs.computer,
                         &jobs.game_root,
                         instance.folder(),
                         move |update| progress(update),
                     );
                     install.await.map(drop)
+                }
+                Job::InstallMods {
+                    instance,
+                    target,
+                    files,
+                }
+                | Job::UpdateMods {
+                    instance,
+                    target,
+                    files,
+                } => {
+                    let instance = jobs.instances.load(&instance)?;
+                    let install = install_files(
+                        &jobs.client,
+                        &jobs.instances,
+                        &instance,
+                        &target,
+                        files,
+                        move |update| progress(update),
+                    );
+                    install.await
                 }
                 Job::Duplicate { source, name } => {
                     let copy = spawn_blocking(move || {

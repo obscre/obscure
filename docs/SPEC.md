@@ -52,6 +52,9 @@ Notes on this table:
 - Images in mod descriptions load only from `cdn.modrinth.com`. Everything else shows a placeholder.
 - Player heads are drawn from the skin texture, not fetched from a service.
 - These hosts are banned: `mc-heads.net`, `api.mcsrvstat.us`, `launcher-meta.modrinth.com`, `api.azul.com`, and any Sentry, Intercom, or Stripe host.
+- On `api.modrinth.com`, only the API paths Obscure uses are allowed, checked after `..` and `%2e` segments are resolved. Every other path is refused, including after a redirect. This keeps Modrinth's analytics, surveys, announcements, and friends services out by construction.
+- Fabric and Quilt loader profiles, and the Maven `.sha512` files used for libraries the profile gives no hash for, are fetched over HTTPS from the official meta and Maven hosts only. A profile is refused, before anything downloads, if it names a library on any other host, adds game arguments, or adds a JVM argument outside a short allowlist (see decision 16).
+- The mod update check sends the SHA-1 hashes of mod files, with the instance's loader and Minecraft version. By default these are only files Obscure installed from Modrinth that have not changed since. The README shows the exact request.
 
 ### How to keep it true
 
@@ -153,7 +156,11 @@ Obscure supports Windows, macOS, and Linux, each on x86_64 and aarch64, except t
 13. **Long classpaths:** above 24,000 characters on Windows, Obscure passes the classpath in the `CLASSPATH` variable instead of `-cp`. This was measured on Windows only. Verify Forge and NeoForge launches with it when mod loaders are added.
 14. **Minecraft on ARM Linux:** unsupported for now. Mojang ships neither a Java runtime nor LWJGL for it, in any version, so installing stops with a clear error. Supporting it would need LWJGL from a host that is not on the network allowlist.
 15. **Refreshing Java runtimes:** Obscure keeps the runtime it first installed, so it misses Mojang's later security updates. Decide when to look for a newer one, without any background network calls.
-16. **JVM arguments from modpacks:** JVM arguments that come from a modpack must never be applied silently. Decide how the user reviews and accepts them when modpack installs are added.
+16. **JVM arguments from modpacks and loaders:** JVM arguments that come from a modpack must never be applied silently. Decide how the user reviews and accepts them when modpack installs are added.
+   - Fabric and Quilt profiles already follow a strict rule: only the JVM arguments that real profiles contain are accepted (`-XX:+UnlockDiagnosticVMOptions`, `-XX:-UseBASE64Intrinsics`, and `-DFabricMcEmu= net.minecraft.client.main.Main `). Anything else refuses the profile. `-javaagent`, `-agentpath`, `-agentlib`, and `-Xbootclasspath` are always refused, whatever their case. Extend the list only when a real profile needs it, and use the same review for Forge and NeoForge.
+17. **Unused loader libraries:** loader profiles and libraries are shared between instances and kept when no instance uses them any more. Decide when and how to clean them up, without scanning in the background.
+18. **Next content types:** resource packs and shaders are the next content types after mods. They need their own folders, file rules, and update checks.
+19. **Duplicate mods from dependencies (known limit):** a mod added by hand has no Modrinth record, so a dependency install cannot tell that it is already there and may install a second copy. Decide whether to identify hand-added mods, for example by their hash, before installing dependencies.
 
 ## Suggested build order
 

@@ -453,3 +453,63 @@ fn the_instances_folder_is_checked_on_every_platform() {
     let result = Instances::open(&long, Os::Windows, Arc::new(FakeClock::default()));
     assert!(matches!(result, Err(Error::PathTooLong)));
 }
+
+#[test]
+fn schema_1_files_are_read_without_a_loader_and_saved_as_schema_2() {
+    let dir = TestDir::new();
+    let instances = open(&dir);
+    let old = instances.create("Old", "1.21.4").unwrap();
+    let file = old.folder().join("instance.json");
+    let schema_1 = format!(
+        r#"{{"schema": 1, "id": "{}", "name": "Old", "minecraft": "1.21.4"}}"#,
+        old.id()
+    );
+    fs::write(&file, &schema_1).unwrap();
+    let loaded = instances.load(old.id()).unwrap();
+    assert_eq!(
+        (loaded.settings.schema, &loaded.settings.loader),
+        (2, &None)
+    );
+    instances.save(&loaded).unwrap();
+    let saved: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(saved["schema"], 2);
+
+    // The schema 1 placeholder was never written, so it is not guessed at.
+    let placeholder = schema_1.replace("\"Old\",", "\"Old\", \"loader\": \"fabric\",");
+    fs::write(&file, placeholder).unwrap();
+    assert!(matches!(
+        instances.load(old.id()),
+        Err(Error::InvalidSettings(_))
+    ));
+
+    let loader = Loader {
+        kind: crate::loader::LoaderKind::Quilt,
+        version: "0.27.1".to_owned(),
+    };
+    fs::write(&file, &schema_1).unwrap();
+    let (changed, _) = instances
+        .set_loader(old.id(), Some(loader.clone()))
+        .unwrap();
+    assert_eq!(changed.settings.loader.as_ref(), Some(&loader));
+    let saved = fs::read_to_string(&file).unwrap();
+    assert!(
+        saved.contains(r#""kind": "quilt""#) && saved.contains(r#""version": "0.27.1""#),
+        "{saved}"
+    );
+    assert_eq!(
+        instances.load(old.id()).unwrap().settings.loader,
+        Some(loader)
+    );
+
+    for version in ["", "../1", "1 2", "-1", "1/2", &"9".repeat(65)] {
+        let mut settings = changed.settings.clone();
+        settings.loader = Some(Loader {
+            kind: crate::loader::LoaderKind::Fabric,
+            version: version.to_owned(),
+        });
+        assert!(settings.check().is_err(), "{version:?}");
+    }
+    let unknown = saved.replace("quilt", "forge");
+    fs::write(&file, unknown).unwrap();
+    assert!(instances.load(old.id()).is_err());
+}

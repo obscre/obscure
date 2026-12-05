@@ -3,6 +3,8 @@
 
 //! The parts of Mojang's version JSON that launching needs.
 
+use std::collections::HashSet;
+
 use serde::Deserialize;
 
 use super::rules::Rule;
@@ -31,6 +33,56 @@ impl Version {
     pub fn from_json(json: &[u8]) -> Result<Self> {
         Ok(serde_json::from_slice(json)?)
     }
+
+    /// Adds a mod loader. Its libraries come first, and replace Minecraft's own
+    /// copy of the same library: two copies of ASM stop Fabric and Quilt from
+    /// starting. Its JVM arguments come after Minecraft's.
+    pub(crate) fn with_loader(mut self, patch: LoaderPatch) -> Self {
+        let replaced: HashSet<String> = patch
+            .libraries
+            .iter()
+            .map(|(name, _)| library_key(name))
+            .collect();
+        self.libraries
+            .retain(|library| !replaced.contains(&library_key(&library.name)));
+        let mut libraries: Vec<Library> = patch
+            .libraries
+            .into_iter()
+            .map(|(name, path)| Library {
+                name,
+                downloads: LibraryDownloads {
+                    artifact: Some(Artifact { path }),
+                },
+                rules: Vec::new(),
+            })
+            .collect();
+        libraries.append(&mut self.libraries);
+        self.libraries = libraries;
+        self.id = patch.id;
+        self.main_class = patch.main_class;
+        let jvm = patch.jvm.into_iter().map(Argument::Always);
+        self.arguments.jvm.extend(jvm);
+        self
+    }
+}
+
+/// What a mod loader's profile adds to a version. It has been checked already.
+pub(crate) struct LoaderPatch {
+    pub id: String,
+    pub main_class: String,
+    pub jvm: Vec<String>,
+    /// Maven coordinates and the path in the libraries folder.
+    pub libraries: Vec<(String, String)>,
+}
+
+/// Group, artifact, and classifier, without the version.
+fn library_key(name: &str) -> String {
+    let (name, _) = name.split_once('@').unwrap_or((name, ""));
+    let mut parts: Vec<&str> = name.split(':').collect();
+    if parts.len() >= 3 {
+        parts.remove(2);
+    }
+    parts.join(":")
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -57,6 +109,9 @@ pub(super) enum OneOrMany {
 
 #[derive(Debug, Deserialize)]
 pub(super) struct Library {
+    /// Maven coordinates.
+    #[serde(default)]
+    pub name: String,
     #[serde(default)]
     pub downloads: LibraryDownloads,
     #[serde(default)]
@@ -82,4 +137,20 @@ pub(super) struct Logging {
 #[derive(Debug, Deserialize)]
 pub(super) struct ClientLogging {
     pub argument: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn libraries_are_the_same_whatever_their_version() {
+        assert_eq!(library_key("org.ow2.asm:asm:9.6"), "org.ow2.asm:asm");
+        assert_eq!(library_key("org.ow2.asm:asm:9.7.1"), "org.ow2.asm:asm");
+        assert_eq!(
+            library_key("org.lwjgl:lwjgl:3.3.3:natives-windows"),
+            "org.lwjgl:lwjgl:natives-windows"
+        );
+        assert_eq!(library_key("a:b:1@zip"), "a:b");
+    }
 }

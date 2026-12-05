@@ -19,6 +19,9 @@ pub enum Error {
     #[error("the data is larger than the {limit} bytes allowed")]
     TooLarge { limit: u64 },
 
+    #[error("archive refused: {0}")]
+    ArchiveRefused(&'static str),
+
     #[error("unsafe path refused: {0:?}")]
     UnsafePath(String),
 
@@ -86,6 +89,49 @@ pub enum Error {
 
     #[error("too many redirects")]
     TooManyRedirects,
+
+    #[error("refused to request this address on {0:?}")]
+    PathRefused(String),
+
+    #[error("{0:?} is not a valid Modrinth ID")]
+    InvalidId(String),
+
+    #[error("no version of {project:?} works with Minecraft {minecraft} and {loader}")]
+    NoCompatibleVersion {
+        project: String,
+        minecraft: String,
+        loader: String,
+    },
+
+    #[error("{0:?} cannot be installed together with {1:?}")]
+    IncompatibleMods(String, String),
+
+    #[error("the mod needs more dependencies than Obscure allows")]
+    TooManyDependencies,
+
+    #[error("only mods can be installed for now, and this is a {0}")]
+    NotAMod(String),
+
+    #[error("install Fabric or Quilt in this instance first")]
+    NoLoader,
+
+    #[error("{kind} is not available for Minecraft {minecraft}")]
+    LoaderNotOffered { kind: String, minecraft: String },
+
+    #[error("the loader profile asks for something Obscure does not allow: {0}")]
+    LoaderRefused(String),
+
+    #[error("unsafe file name refused: {0:?}")]
+    InvalidFileName(String),
+
+    #[error("another file already uses the name {0:?}")]
+    NameTaken(String),
+
+    #[error("no mod file named {0:?} in this instance")]
+    ModNotFound(String),
+
+    #[error("the instance's Minecraft version or loader changed: look for the mod again")]
+    InstanceChanged,
 }
 
 impl From<reqwest::Error> for Error {

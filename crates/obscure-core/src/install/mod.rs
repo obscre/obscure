@@ -20,15 +20,18 @@ use self::java::{Runtime, RuntimeList};
 use crate::archive::extract_zip;
 use crate::file::{remove_abandoned, write_atomic};
 use crate::launch::{Arch, Os, Platform, Version};
+use crate::loader::{self, Loader, LoaderSources};
 use crate::net::{Client, Download, Profile, Progress};
 use crate::path::{MAX_WINDOWS_PATH, safe_join, windows_length};
 use crate::{Error, Result};
 
-/// Where Mojang's lists and assets are. Every other address comes from them.
+/// Where Mojang's lists and assets, and the loaders' lists, are. Every other
+/// address comes from them.
 pub(crate) struct Sources {
     pub versions: String,
     pub runtimes: String,
     pub assets: String,
+    pub loaders: LoaderSources,
 }
 
 impl Sources {
@@ -37,11 +40,19 @@ impl Sources {
             versions: "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json".to_owned(),
             runtimes: "https://launchermeta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c39df7210883d12871/all.json".to_owned(),
             assets: "https://resources.download.minecraft.net".to_owned(),
+            loaders: LoaderSources::official(),
         }
     }
 }
 
-const SHARED_FOLDERS: [&str; 5] = ["assets", "java", "libraries", "lists", "versions"];
+const SHARED_FOLDERS: [&str; 6] = [
+    "assets",
+    "java",
+    "libraries",
+    "lists",
+    "loaders",
+    "versions",
+];
 
 /// Mojang's lists are well under 1 MB.
 const MAX_LIST: usize = 16 << 20;
@@ -64,8 +75,9 @@ pub struct Installed {
     pub log_config: Option<PathBuf>,
 }
 
-/// Installs a version into `instance`. Everything but natives and the sounds of
-/// very old versions is shared, and goes into `root`.
+/// Installs a version, and Fabric or Quilt if `loader` names one, into
+/// `instance`. Everything but natives and the sounds of very old versions is
+/// shared, and goes into `root`.
 ///
 /// Run it again to resume or repair an install. If nothing is missing or
 /// damaged, it makes no network requests.
@@ -73,22 +85,36 @@ pub struct Installed {
 /// Dropping the future stops the install, but extraction already under way
 /// finishes first. `on_progress` is dropped only once nothing is left running,
 /// so a caller can wait for that before retrying.
+#[allow(clippy::too_many_arguments)]
 pub async fn install(
     client: &Client,
     id: &str,
+    loader: Option<&Loader>,
     computer: Platform,
     root: &Path,
     instance: &Path,
     on_progress: impl Fn(Progress) + Send + Sync + 'static,
 ) -> Result<Installed> {
     let sources = Sources::mojang();
-    install_from(&sources, client, id, computer, root, instance, on_progress).await
+    install_from(
+        &sources,
+        client,
+        id,
+        loader,
+        computer,
+        root,
+        instance,
+        on_progress,
+    )
+    .await
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn install_from(
     sources: &Sources,
     client: &Client,
     id: &str,
+    loader: Option<&Loader>,
     computer: Platform,
     root: &Path,
     instance: &Path,
@@ -109,8 +135,16 @@ pub(crate) async fn install_from(
     let path = safe_join(&root.join("versions"), &format!("{id}.json"))?;
     fetch(source.await?.download(path.clone())?).await?;
     let json = fs::read(path)?;
-    let version = Version::from_json(&json)?;
+    let mut version = Version::from_json(&json)?;
     let game: Game = serde_json::from_slice(&json)?;
+
+    // Checked before anything large is downloaded.
+    let mut loader_files = Vec::new();
+    if let Some(loader) = loader {
+        let (profile, files) = loader::prepare(&sources.loaders, client, loader, id, &root).await?;
+        version = version.with_loader(profile.patch()?);
+        loader_files = files;
+    }
 
     let path = game.asset_index_path(&root)?;
     fetch(game.asset_index.file.download(path.clone())?).await?;
@@ -130,7 +164,12 @@ pub(crate) async fn install_from(
     files.extend(runtime.downloads(&java_dir)?);
     if platform.os == Os::Windows {
         check_lengths(&files, &natives_dir)?;
+        check_lengths(&loader_files, &natives_dir)?;
     }
+    // A few small files, so they need no progress of their own.
+    client
+        .download_all(Profile::Loaders, loader_files, |_| {})
+        .await?;
     let on_progress = Arc::new(on_progress);
     let report = on_progress.clone();
     client

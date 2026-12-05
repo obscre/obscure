@@ -13,10 +13,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+pub(crate) use self::settings::is_hidden;
 pub use self::settings::{InstanceId, MAX_NAME, Memory, SCHEMA, Settings, Window, clean_name};
 use crate::clock::Clock;
+use crate::content::{self, Conflict};
 use crate::install::NATIVES_ROOM;
 use crate::launch::Os;
+use crate::loader::Loader;
 use crate::net::Progress;
 use crate::path::check_game_folder;
 use crate::{Error, Result};
@@ -65,6 +68,10 @@ impl Instance {
 
     pub fn logs_dir(&self) -> PathBuf {
         self.folder.join("logs")
+    }
+
+    pub fn mods_dir(&self) -> PathBuf {
+        self.folder.join("mods")
     }
 
     pub fn natives_dir(&self) -> PathBuf {
@@ -262,6 +269,43 @@ impl Instances {
         drop(busy);
         fs::remove_dir_all(hidden)?;
         Ok(())
+    }
+
+    /// Sets or removes the instance's loader, and returns the enabled mods that
+    /// will not load with it, so the UI can warn. Call
+    /// [`content::conflicts`](crate::content::conflicts) first to warn before
+    /// anything changes. Refused while a task is queued or running for it.
+    pub fn set_loader(
+        &self,
+        id: &InstanceId,
+        loader: Option<Loader>,
+    ) -> Result<(Instance, Vec<Conflict>)> {
+        self.while_idle(id, || {
+            let mut instance = self.load(id)?;
+            let conflicts =
+                content::conflicts(&instance, &instance.settings.minecraft, loader.as_ref())?;
+            instance.settings.loader = loader;
+            self.save(&instance)?;
+            Ok((instance, conflicts))
+        })
+    }
+
+    /// Runs `work` while no task can be queued for the instance, if it has none.
+    /// For quick changes only, because every instance waits meanwhile.
+    pub(crate) fn while_idle<T>(
+        &self,
+        id: &InstanceId,
+        work: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        let busy = self.busy();
+        refuse_if_busy(&busy, id)?;
+        let result = work();
+        drop(busy);
+        result
+    }
+
+    pub(crate) fn unix_millis(&self) -> u64 {
+        self.shared.clock.unix_millis()
     }
 
     /// Marks an instance as having a task queued or running, until the guard

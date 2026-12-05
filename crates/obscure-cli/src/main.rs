@@ -12,10 +12,13 @@ use std::sync::atomic::AtomicBool;
 
 use obscure_core::Result;
 use obscure_core::clock::SystemClock;
+use obscure_core::content::{self, Origin};
 use obscure_core::hash::{Algorithm, hash_file};
 use obscure_core::install::{self, Installed};
 use obscure_core::instance::{InstanceId, Instances};
 use obscure_core::launch::{Account, LaunchOptions, Platform, Version, launch_arguments};
+use obscure_core::loader::{self, Loader, LoaderKind};
+use obscure_core::modrinth::{Modrinth, Search, Target};
 use obscure_core::net::{Client, Download, Profile, Progress};
 use obscure_core::task::{Job, Jobs, Queue, TaskInfo, TaskState};
 
@@ -29,7 +32,15 @@ const USAGE: &str = "usage:
   obscure-cli instances <folder> rename <id> <name>
   obscure-cli instances <folder> delete <id>
   obscure-cli instances <folder> duplicate <id> <name> [<game folder>]
-  obscure-cli instances <folder> install <id> <game folder>";
+  obscure-cli instances <folder> install <id> <game folder>
+  obscure-cli instances <folder> set-loader <id> <fabric|quilt|none> [<loader version>]
+  obscure-cli instances <folder> mods <id> list
+  obscure-cli instances <folder> mods <id> add <project> <game folder>
+  obscure-cli instances <folder> mods <id> updates [all]
+  obscure-cli instances <folder> mods <id> update <game folder> [all]
+  obscure-cli instances <folder> mods <id> <enable|disable|remove> <file>
+  obscure-cli modrinth search <query> [<minecraft version> [<loader>]]
+  obscure-cli loaders <fabric|quilt> <minecraft version>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -41,6 +52,8 @@ fn main() -> ExitCode {
         ["args", file] => args_of(Path::new(file)),
         ["install", version, folder] => install(version, Path::new(folder)),
         ["instances", folder, ref command @ ..] => instances(Path::new(folder), command),
+        ["modrinth", "search", query, ref filters @ ..] => search(query, filters),
+        ["loaders", kind, minecraft] => loaders(kind, minecraft),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::FAILURE;
@@ -102,6 +115,7 @@ fn install(version: &str, folder: &Path) -> Result<()> {
     let installed = run(install::install(
         &client,
         version,
+        None,
         Platform::current(),
         folder,
         &game_dir,
@@ -165,7 +179,119 @@ fn instances(folder: &Path, command: &[&str]) -> Result<()> {
                 instance: id.parse::<InstanceId>()?,
             },
         )?,
+        ["set-loader", id, "none"] => show_conflicts(instances.set_loader(&id.parse()?, None)?.1),
+        ["set-loader", id, kind, version] => {
+            let loader = Loader {
+                kind: kind.parse()?,
+                version: (*version).to_owned(),
+            };
+            show_conflicts(instances.set_loader(&id.parse()?, Some(loader))?.1);
+        }
+        ["mods", id, ref command @ ..] => mods(instances, &id.parse()?, command)?,
         _ => eprintln!("{USAGE}"),
+    }
+    Ok(())
+}
+
+fn show_conflicts(conflicts: Vec<content::Conflict>) {
+    for conflict in conflicts {
+        println!(
+            "will not load: {}  ({:?})",
+            conflict.file_name, conflict.reason
+        );
+    }
+}
+
+fn modrinth() -> Result<Modrinth> {
+    Ok(Modrinth::new(Client::new()?, Arc::new(SystemClock)))
+}
+
+fn mods(instances: Instances, id: &InstanceId, command: &[&str]) -> Result<()> {
+    let instance = instances.load(id)?;
+    match *command {
+        ["list"] => {
+            for installed in content::list(&instance)? {
+                let origin = match &installed.origin {
+                    Origin::Modrinth(record) => {
+                        format!("{} {}", record.title, record.version_number)
+                    }
+                    Origin::Changed(record) => format!("{} (changed)", record.title),
+                    Origin::Hand => "added by hand".to_owned(),
+                };
+                let state = if installed.enabled { "on " } else { "off" };
+                println!("{state}  {}  {origin}", installed.file_name);
+            }
+        }
+        ["add", project, game] => {
+            let plan = run(modrinth()?.plan_install(&instance, project, None))?;
+            for file in &plan.files {
+                println!(
+                    "install {} {} ({})",
+                    file.title, file.version_number, file.file_name
+                );
+            }
+            for suggestion in &plan.optional {
+                println!("optional: {}", suggestion.title);
+            }
+            let job = Job::InstallMods {
+                instance: id.clone(),
+                target: plan.target,
+                files: plan.files,
+            };
+            run_task(instances, game, job)?;
+        }
+        ["updates"] | ["updates", "all"] => {
+            let updates = run(modrinth()?.check_updates(&instance, command.len() == 2))?;
+            for update in updates {
+                println!("{} -> {}", update.current, update.file.file_name);
+            }
+        }
+        ["update", game] | ["update", game, "all"] => {
+            let updates = run(modrinth()?.check_updates(&instance, command.len() == 3))?;
+            if updates.is_empty() {
+                println!("everything is up to date");
+                return Ok(());
+            }
+            let job = Job::UpdateMods {
+                instance: id.clone(),
+                target: Target::of(&instance.settings)?,
+                files: updates.into_iter().map(|update| update.file).collect(),
+            };
+            run_task(instances, game, job)?;
+        }
+        ["enable", file] => content::set_enabled(&instances, id, file, true)?,
+        ["disable", file] => content::set_enabled(&instances, id, file, false)?,
+        ["remove", file] => content::remove(&instances, id, file)?,
+        _ => eprintln!("{USAGE}"),
+    }
+    Ok(())
+}
+
+fn search(query: &str, filters: &[&str]) -> Result<()> {
+    let search = Search {
+        query: query.to_owned(),
+        project_type: Some("mod".to_owned()),
+        game_version: filters.first().map(|version| (*version).to_owned()),
+        loaders: filters
+            .get(1)
+            .map(|loader| (*loader).to_owned())
+            .into_iter()
+            .collect(),
+        ..Search::default()
+    };
+    let page = run(modrinth()?.search(&search))?;
+    for hit in page.hits {
+        println!("{}  {}  {}", hit.project_id, hit.slug, hit.title);
+    }
+    println!("{} results", page.total_hits);
+    Ok(())
+}
+
+fn loaders(kind: &str, minecraft: &str) -> Result<()> {
+    let kind: LoaderKind = kind.parse()?;
+    for version in run(loader::versions(&Client::new()?, kind, minecraft))? {
+        let stable = if version.stable { "" } else { "  (unstable)" };
+        println!("{}{stable}", version.version);
     }
     Ok(())
 }

@@ -147,7 +147,16 @@ impl Mojang {
         let sources = self.sources();
         let (root, client) = (self.dir.path(), Self::client());
         let instance = root.join("instance");
-        let install = install_from(&sources, &client, id, computer, root, &instance, |_| {});
+        let install = install_from(
+            &sources,
+            &client,
+            id,
+            None,
+            computer,
+            root,
+            &instance,
+            |_| {},
+        );
         run(is_send(install))
     }
 
@@ -376,4 +385,95 @@ fn assets_go_where_each_version_looks_for_them() {
         assert_eq!(files[0].dest, Path::new(expected));
         assert_eq!(files[0].url, format!("url/ab/{hash}"));
     }
+}
+
+fn with_loaders(mojang: &Mojang, loaders: &crate::loader::tests::FakeLoaders) -> (Sources, Client) {
+    let mut sources = mojang.sources();
+    sources.loaders = loaders.sources();
+    let mut hosts = vec![HOST];
+    hosts.extend(crate::loader::tests::HOSTS);
+    (sources, Client::for_tests(&hosts))
+}
+
+#[test]
+fn a_loader_is_installed_with_the_game_and_merged_for_launch() {
+    use crate::loader::{Loader, LoaderKind};
+    let mojang = Mojang::new();
+    let loaders = crate::loader::tests::FakeLoaders::new("test");
+    let (sources, client) = with_loaders(&mojang, &loaders);
+    let root = mojang.dir.path();
+    let instance = root.join("instance");
+    let fabric = Loader {
+        kind: LoaderKind::Fabric,
+        version: "0.16.9".to_owned(),
+    };
+    let install = || {
+        let install = install_from(
+            &sources,
+            &client,
+            "test",
+            Some(&fabric),
+            WINDOWS,
+            root,
+            &instance,
+            |_| {},
+        );
+        run(install)
+    };
+    let installed = install().unwrap();
+    let version = format!("{:?}", installed.version);
+    assert!(
+        version.contains("net.fabricmc.loader.impl.launch.knot.KnotClient"),
+        "{version}"
+    );
+    assert!(version.contains("fabric-loader-0.16.9-test"), "{version}");
+    let loader_jar = "libraries/net/fabricmc/fabric-loader/0.16.9/fabric-loader-0.16.9.jar";
+    assert_eq!(fs::read(root.join(loader_jar)).unwrap(), b"fabric loader");
+    assert!(root.join("loaders/fabric/test/0.16.9.json").is_file());
+    assert!(root.join("versions/test.jar").is_file());
+
+    // Everything is in place, so nothing is asked again.
+    let seen = (mojang.server.seen().len(), loaders.server.seen().len());
+    install().unwrap();
+    assert_eq!(
+        (mojang.server.seen().len(), loaders.server.seen().len()),
+        seen
+    );
+}
+
+#[test]
+fn a_refused_loader_profile_stops_the_install_before_the_game_downloads() {
+    use crate::loader::{Loader, LoaderKind};
+    let mojang = Mojang::new();
+    let loaders = crate::loader::tests::FakeLoaders::new("test");
+    loaders.edit_profile("test", |profile| {
+        profile["arguments"]["jvm"]
+            .as_array_mut()
+            .unwrap()
+            .push("-javaagent:/tmp/agent.jar".into())
+    });
+    let (sources, client) = with_loaders(&mojang, &loaders);
+    let root = mojang.dir.path();
+    let fabric = Loader {
+        kind: LoaderKind::Fabric,
+        version: "0.16.9".to_owned(),
+    };
+    let instance = root.join("i");
+    let install = install_from(
+        &sources,
+        &client,
+        "test",
+        Some(&fabric),
+        WINDOWS,
+        root,
+        &instance,
+        |_| {},
+    );
+    let error = run(install).unwrap_err();
+    assert!(
+        matches!(error, Error::LoaderRefused(ref what) if what.contains("-javaagent")),
+        "{error}"
+    );
+    assert!(!root.join("versions/test.jar").exists());
+    assert!(!root.join("libraries").exists());
 }

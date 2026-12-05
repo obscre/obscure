@@ -5,11 +5,11 @@
 // Copyright (C) 2023~CURRENT  Polyfrost and Contributors
 // See ATTRIBUTION.md.
 
-//! Zip extraction.
+//! Zip extraction, and reading small files from a zip without extracting it.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::io::{self, BufReader, Read};
+use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
 use zip::ZipArchive;
@@ -57,6 +57,108 @@ pub fn extract_zip(
             .checked_sub(written)
             .ok_or(Error::TooLarge { limit: max_bytes })?;
         file.commit_if_changed()?;
+    }
+    Ok(())
+}
+
+/// Caps for reading an archive nobody vouched for, such as a mod added by hand.
+#[derive(Clone, Copy, Debug)]
+pub struct ZipLimits {
+    /// The size of the archive file.
+    pub max_file: u64,
+    /// The number of entries in its directory.
+    pub max_entries: u64,
+    /// The size of its directory, which is read into memory whole.
+    pub max_directory: u64,
+    /// The real uncompressed bytes of the files read, all together.
+    pub max_bytes: u64,
+}
+
+/// The fixed part of the "end of central directory" record.
+const END_RECORD: usize = 22;
+const END_SIGNATURE: [u8; 4] = [b'P', b'K', 5, 6];
+const MAX_COMMENT: usize = 0xFFFF;
+
+/// Reads the files named in `wanted` into memory, without writing anything.
+///
+/// Names missing from the archive, and entries that are not plain files, are
+/// left out. The archive's size and the number and size of its directory
+/// entries are checked before the directory is parsed. The bytes are counted
+/// as they are decompressed, because the size an archive declares can be
+/// false. This blocks, so call it off the async threads.
+pub fn read_zip_files(
+    archive: &Path,
+    limits: ZipLimits,
+    wanted: &[&str],
+) -> Result<HashMap<String, Vec<u8>>> {
+    let mut file = File::open(archive)?;
+    let size = file.metadata()?.len();
+    if size > limits.max_file {
+        return Err(Error::TooLarge {
+            limit: limits.max_file,
+        });
+    }
+    check_directory(&mut file, size, limits)?;
+    file.rewind()?;
+    let mut zip = ZipArchive::new(BufReader::new(file))?;
+    // In case the zip reader found another directory than the check did.
+    if zip.len() as u64 > limits.max_entries {
+        return Err(Error::ArchiveRefused("too many entries"));
+    }
+
+    let mut found = HashMap::new();
+    let mut remaining = limits.max_bytes;
+    for name in wanted {
+        let Some(index) = zip.index_for_name(name) else {
+            continue;
+        };
+        let mut entry = zip.by_index(index)?;
+        if !entry.is_file() {
+            continue;
+        }
+        let mut data = Vec::new();
+        (&mut entry)
+            .take(remaining.saturating_add(1))
+            .read_to_end(&mut data)?;
+        remaining = remaining
+            .checked_sub(data.len() as u64)
+            .ok_or(Error::TooLarge {
+                limit: limits.max_bytes,
+            })?;
+        found.insert((*name).to_owned(), data);
+    }
+    Ok(found)
+}
+
+/// Reads the entry count and directory size from the end of the archive,
+/// searching from the end as zip readers do. Zip64 archives are refused: an
+/// archive within the limits never needs that format.
+fn check_directory(file: &mut File, size: u64, limits: ZipLimits) -> Result<()> {
+    let refuse = |why| Err(Error::ArchiveRefused(why));
+    let tail_len = size.min((END_RECORD + MAX_COMMENT) as u64);
+    if tail_len < END_RECORD as u64 {
+        return refuse("not a zip archive");
+    }
+    file.seek(SeekFrom::Start(size - tail_len))?;
+    let mut tail = vec![0; tail_len as usize];
+    file.read_exact(&mut tail)?;
+    let Some(start) = (0..=tail.len() - END_RECORD)
+        .rev()
+        .find(|&at| tail[at..at + 4] == END_SIGNATURE)
+    else {
+        return refuse("not a zip archive");
+    };
+    let record = &tail[start..start + END_RECORD];
+    let entries = u16::from_le_bytes([record[10], record[11]]);
+    let directory = u32::from_le_bytes([record[12], record[13], record[14], record[15]]);
+    if entries == u16::MAX || directory == u32::MAX {
+        return refuse("zip64 archives are not read");
+    }
+    if u64::from(entries) > limits.max_entries {
+        return refuse("too many entries");
+    }
+    if u64::from(directory) > limits.max_directory {
+        return refuse("the directory is too large");
     }
     Ok(())
 }
@@ -163,5 +265,102 @@ mod tests {
         assert!(matches!(result, Err(Error::TooLarge { .. })));
         // The file that crossed the limit leaves nothing behind.
         assert_eq!(fs::read_dir(&small).unwrap().count(), 1);
+    }
+
+    const LIMITS: ZipLimits = ZipLimits {
+        max_file: 1 << 20,
+        max_entries: 10,
+        max_directory: 4096,
+        max_bytes: 1000,
+    };
+
+    #[test]
+    fn only_wanted_plain_files_are_read() {
+        let dir = TestDir::new();
+        let zip = make_zip(&dir, &[("a.json", b"{}"), ("b.json", b"b")], Some("c.json"));
+        let found = read_zip_files(&zip, LIMITS, &["a.json", "c.json", "missing"]).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found["a.json"], b"{}");
+        // Reading writes nothing.
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_decompression_bomb_stops_at_the_byte_limit() {
+        let dir = TestDir::new();
+        let zeros = vec![0; 64 << 20];
+        let zip = make_zip(&dir, &[("fabric.mod.json", &zeros)], None);
+        // 64 MiB packed into well under the file limit.
+        assert!(fs::metadata(&zip).unwrap().len() < LIMITS.max_file);
+        let result = read_zip_files(&zip, LIMITS, &["fabric.mod.json"]);
+        assert!(matches!(result, Err(Error::TooLarge { limit: 1000 })));
+
+        // The same, with the sizes in both headers claiming 10 bytes: only
+        // the real bytes count, so at most the limit is ever held.
+        let mut bytes = fs::read(&zip).unwrap();
+        let mut patched = 0;
+        for (signature, offset) in [(*b"PK\x03\x04", 22), (*b"PK\x01\x02", 24)] {
+            let at = bytes.windows(4).position(|w| w == signature).unwrap();
+            bytes[at + offset..at + offset + 4].copy_from_slice(&10u32.to_le_bytes());
+            patched += 1;
+        }
+        assert_eq!(patched, 2);
+        fs::write(&zip, &bytes).unwrap();
+        if let Ok(found) = read_zip_files(&zip, LIMITS, &["fabric.mod.json"]) {
+            assert!(found["fabric.mod.json"].len() <= 1000);
+        }
+
+        // The limit covers all files together.
+        let zip = make_zip(&dir, &[("a", &[1; 600]), ("b", &[2; 600])], None);
+        let result = read_zip_files(&zip, LIMITS, &["a", "b"]);
+        assert!(matches!(result, Err(Error::TooLarge { .. })));
+        assert_eq!(
+            read_zip_files(&zip, LIMITS, &["a"]).unwrap()["a"].len(),
+            600
+        );
+    }
+
+    #[test]
+    fn large_archives_and_directories_are_refused_before_parsing() {
+        let dir = TestDir::new();
+        let refused = |path: &Path, limits| read_zip_files(path, limits, &["a"]).unwrap_err();
+
+        let big = make_zip(&dir, &[("a", &[7; 4096])], None);
+        let limits = ZipLimits {
+            max_file: 100,
+            ..LIMITS
+        };
+        assert!(matches!(
+            refused(&big, limits),
+            Error::TooLarge { limit: 100 }
+        ));
+
+        let names: Vec<String> = (0..11).map(|n| format!("f{n}")).collect();
+        let files: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &b"x"[..])).collect();
+        let many = make_zip(&dir, &files, None);
+        assert!(matches!(
+            refused(&many, LIMITS),
+            Error::ArchiveRefused("too many entries")
+        ));
+
+        let long_name = "n".repeat(300);
+        let wide = make_zip(&dir, &[(long_name.as_str(), b"x")], None);
+        let limits = ZipLimits {
+            max_directory: 200,
+            ..LIMITS
+        };
+        assert!(matches!(
+            refused(&wide, limits),
+            Error::ArchiveRefused("the directory is too large")
+        ));
+
+        for junk in [&b""[..], b"PK", &[0; 5000]] {
+            let path = dir.path().join("junk.jar");
+            fs::write(&path, junk).unwrap();
+            assert!(matches!(
+                refused(&path, LIMITS),
+                Error::ArchiveRefused("not a zip archive")
+            ));
+        }
     }
 }

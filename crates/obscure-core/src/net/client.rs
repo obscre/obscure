@@ -8,8 +8,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use reqwest::header::{LOCATION, RETRY_AFTER};
-use reqwest::{ClientBuilder, Response, Url, redirect};
+use reqwest::header::{CONTENT_TYPE, HeaderMap, LOCATION, RETRY_AFTER};
+use reqwest::{ClientBuilder, Method, Response, Url, redirect};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use super::Profile;
@@ -20,7 +20,7 @@ const USER_AGENT: &str = concat!("Obscure/", env!("CARGO_PKG_VERSION"));
 
 pub(super) const MAX_PARALLEL: usize = 8;
 const MAX_REDIRECTS: usize = 5;
-const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
+pub(crate) const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
 
 /// Create one and clone it. Clones share their connections and download limit.
 #[derive(Clone)]
@@ -64,18 +64,35 @@ impl Client {
 
     /// Returns only successful responses. Error bodies are never read.
     pub(super) async fn get(&self, profile: Profile, url: &str) -> Result<Response> {
+        self.send(profile, Method::GET, url, None).await
+    }
+
+    /// Follows redirects for GET only. A POST is never sent anywhere else.
+    async fn send(
+        &self,
+        profile: Profile,
+        method: Method,
+        url: &str,
+        json: Option<Vec<u8>>,
+    ) -> Result<Response> {
         let mut url = Url::parse(url).map_err(|_| Error::InvalidUrl)?;
         for _ in 0..=MAX_REDIRECTS {
             self.check(profile, &url)?;
-            let response = self.http.get(url.clone()).send().await?;
+            let mut request = self.http.request(method.clone(), url.clone());
+            if let Some(json) = &json {
+                request = request
+                    .header(CONTENT_TYPE, "application/json")
+                    .body(json.clone());
+            }
+            let response = request.send().await?;
             let status = response.status();
             if status.is_success() {
                 return Ok(response);
             }
-            if !status.is_redirection() {
+            if !status.is_redirection() || method != Method::GET {
                 return Err(Error::HttpStatus {
                     status: status.as_u16(),
-                    retry_after: retry_after(&response),
+                    retry_after: retry_after(response.headers()),
                 });
             }
             let location = response.headers().get(LOCATION);
@@ -95,17 +112,26 @@ impl Client {
         url: &str,
         limit: usize,
     ) -> Result<Vec<u8>> {
-        let mut response = self.get(profile, url).await?;
-        let mut data = Vec::new();
-        while let Some(chunk) = response.chunk().await? {
-            if data.len() + chunk.len() > limit {
-                return Err(Error::TooLarge {
-                    limit: limit as u64,
-                });
-            }
-            data.extend_from_slice(&chunk);
-        }
-        Ok(data)
+        let response = self.get(profile, url).await?;
+        read_limited(response, limit).await
+    }
+
+    /// An API request with a JSON body or none. Returns the body, which may not
+    /// be larger than `limit`, and the response headers.
+    pub(crate) async fn api(
+        &self,
+        profile: Profile,
+        url: &str,
+        json: Option<Vec<u8>>,
+        limit: usize,
+    ) -> Result<(Vec<u8>, HeaderMap)> {
+        let method = match json {
+            Some(_) => Method::POST,
+            None => Method::GET,
+        };
+        let response = self.send(profile, method, url, json).await?;
+        let headers = response.headers().clone();
+        Ok((read_limited(response, limit).await?, headers))
     }
 
     /// Waits until fewer than [`MAX_PARALLEL`] downloads are running.
@@ -115,9 +141,25 @@ impl Client {
     }
 }
 
-fn retry_after(response: &Response) -> Option<Duration> {
-    let seconds = response.headers().get(RETRY_AFTER)?.to_str().ok()?;
-    let wait = Duration::from_secs(seconds.trim().parse().ok()?);
+async fn read_limited(mut response: Response, limit: usize) -> Result<Vec<u8>> {
+    let mut data = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        if data.len() + chunk.len() > limit {
+            return Err(Error::TooLarge {
+                limit: limit as u64,
+            });
+        }
+        data.extend_from_slice(&chunk);
+    }
+    Ok(data)
+}
+
+/// `Retry-After`, or Modrinth's `X-Ratelimit-Reset` if that is missing.
+pub(crate) fn retry_after(headers: &HeaderMap) -> Option<Duration> {
+    let header = headers
+        .get(RETRY_AFTER)
+        .or_else(|| headers.get("x-ratelimit-reset"))?;
+    let wait = Duration::from_secs(header.to_str().ok()?.trim().parse().ok()?);
     Some(wait.min(MAX_RETRY_AFTER))
 }
 

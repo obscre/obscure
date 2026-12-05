@@ -23,7 +23,9 @@ use tokio::task::{AbortHandle, JoinError};
 
 pub use self::jobs::Jobs;
 use crate::clock::Clock;
+use crate::content::check_files;
 use crate::instance::{Busy, InstanceId, Instances, clean_name};
+use crate::modrinth::{ModFile, Target};
 use crate::net::Progress;
 use crate::{Error, Result};
 
@@ -46,13 +48,27 @@ pub enum Job {
     Install { instance: InstanceId },
     /// Copies an instance into a new one with this name.
     Duplicate { source: InstanceId, name: String },
+    /// Installs mods and their dependencies, from a plan.
+    InstallMods {
+        instance: InstanceId,
+        target: Target,
+        files: Vec<ModFile>,
+    },
+    /// Replaces mods with newer versions, from an update check.
+    UpdateMods {
+        instance: InstanceId,
+        target: Target,
+        files: Vec<ModFile>,
+    },
 }
 
 impl Job {
     /// The instance the task works on.
     pub fn instance(&self) -> &InstanceId {
         match self {
-            Self::Install { instance } => instance,
+            Self::Install { instance }
+            | Self::InstallMods { instance, .. }
+            | Self::UpdateMods { instance, .. } => instance,
             Self::Duplicate { source, .. } => source,
         }
     }
@@ -203,13 +219,28 @@ impl Queue {
     }
 
     /// Queues a task. Duplicating is refused while another task is queued or
-    /// running for the source instance.
+    /// running for the source instance. Tasks for one instance run one after
+    /// another.
     pub fn submit(&self, job: Job) -> Result<TaskId> {
         let instances = &self.inner.instances;
         let (job, name, alone) = match job {
             Job::Install { instance } => {
                 let name = instances.load(&instance)?.settings.name;
                 (Job::Install { instance }, name, false)
+            }
+            Job::InstallMods {
+                ref instance,
+                ref files,
+                ..
+            }
+            | Job::UpdateMods {
+                ref instance,
+                ref files,
+                ..
+            } => {
+                let name = instances.load(instance)?.settings.name;
+                check_files(files)?;
+                (job, name, false)
             }
             Job::Duplicate { source, name } => {
                 instances.load(&source)?;
