@@ -50,7 +50,7 @@ Obscure supports Windows, macOS, and Linux, each on x86_64 and aarch64, except t
 - Never rely on path case, and use only portable path handling. Test case-insensitive name collisions where they can happen.
 - Test platform-specific rules for natives and Java for every operating system and CPU, not only the one running the tests.
 - `cargo deny check` must cover all six targets.
-- CI runs fmt, clippy, test, and deny on all three systems. No workflow step may send data anywhere outside GitHub.
+- CI runs fmt, clippy, test, and deny on all three systems. No workflow step may send project, user, or token data anywhere. Steps may download dependencies and packages.
 
 ## Memory rules
 

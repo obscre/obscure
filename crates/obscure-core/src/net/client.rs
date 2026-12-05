@@ -8,7 +8,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use reqwest::header::{CONTENT_TYPE, HeaderMap, LOCATION, RETRY_AFTER};
+use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderMap, LOCATION, RETRY_AFTER};
 use reqwest::{ClientBuilder, Method, Response, Url, redirect};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
@@ -134,11 +134,60 @@ impl Client {
         Ok((read_limited(response, limit).await?, headers))
     }
 
+    /// One request that is never redirected, for sign-in. Unlike [`api`](Self::api)
+    /// it returns error answers too, because their bodies say what went wrong.
+    /// A redirect is an error. The body may not be larger than `limit`.
+    pub(crate) async fn exchange(
+        &self,
+        profile: Profile,
+        request: Exchange<'_>,
+    ) -> Result<(u16, Vec<u8>)> {
+        let url = Url::parse(request.url).map_err(|_| Error::InvalidUrl)?;
+        self.check(profile, &url)?;
+        let mut builder = self
+            .http
+            .request(request.method, url)
+            .header(ACCEPT, "application/json");
+        for (name, value) in request.headers {
+            builder = builder.header(*name, *value);
+        }
+        if let Some(token) = request.bearer {
+            builder = builder.header(AUTHORIZATION, format!("Bearer {token}"));
+        }
+        if let Some((content_type, body)) = request.body {
+            builder = builder.header(CONTENT_TYPE, content_type).body(body);
+        }
+        let response = builder.send().await?;
+        let status = response.status();
+        if status.is_redirection() {
+            return Err(Error::HttpStatus {
+                status: status.as_u16(),
+                retry_after: None,
+            });
+        }
+        Ok((
+            status.as_u16(),
+            read_limited(response, request.limit).await?,
+        ))
+    }
+
     /// Waits until fewer than [`MAX_PARALLEL`] downloads are running.
     pub(super) async fn slot(&self) -> OwnedSemaphorePermit {
         let slot = self.slots.clone().acquire_owned().await;
         slot.expect("the semaphore is never closed")
     }
+}
+
+/// A request for [`Client::exchange`].
+pub(crate) struct Exchange<'a> {
+    pub method: Method,
+    pub url: &'a str,
+    /// The content type and the body.
+    pub body: Option<(&'static str, Vec<u8>)>,
+    /// Sent as `Authorization: Bearer`.
+    pub bearer: Option<&'a str>,
+    pub headers: &'a [(&'static str, &'static str)],
+    pub limit: usize,
 }
 
 async fn read_limited(mut response: Response, limit: usize) -> Result<Vec<u8>> {

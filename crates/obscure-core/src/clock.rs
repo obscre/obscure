@@ -3,13 +3,20 @@
 
 //! Time, passed in so that tests can control it.
 
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::future::Future;
+use std::pin::Pin;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// A wait that ends when [`Clock::sleep`] says.
+pub type Sleep<'a> = Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
 
 pub trait Clock: Send + Sync {
     /// For measuring intervals.
     fn now(&self) -> Instant;
     /// Milliseconds since 1970, for what is saved.
     fn unix_millis(&self) -> u64;
+    /// Waits, so that tests can move time on without waiting.
+    fn sleep(&self, time: Duration) -> Sleep<'_>;
 }
 
 pub struct SystemClock;
@@ -23,6 +30,10 @@ impl Clock for SystemClock {
         let since = SystemTime::now().duration_since(UNIX_EPOCH);
         since.map_or(0, |since| since.as_millis() as u64)
     }
+
+    fn sleep(&self, time: Duration) -> Sleep<'_> {
+        Box::pin(tokio::time::sleep(time))
+    }
 }
 
 #[cfg(test)]
@@ -33,12 +44,13 @@ mod fake {
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
 
-    use super::Clock;
+    use super::{Clock, Sleep};
 
     /// Stands still until told to move.
     pub struct FakeClock {
         start: Instant,
         passed: Mutex<Duration>,
+        slept: Mutex<Vec<Duration>>,
     }
 
     impl Default for FakeClock {
@@ -46,6 +58,7 @@ mod fake {
             Self {
                 start: Instant::now(),
                 passed: Mutex::new(Duration::ZERO),
+                slept: Mutex::new(Vec::new()),
             }
         }
     }
@@ -53,6 +66,11 @@ mod fake {
     impl FakeClock {
         pub fn advance(&self, time: Duration) {
             *self.passed.lock().unwrap() += time;
+        }
+
+        /// Every wait asked for, in order.
+        pub fn slept(&self) -> Vec<Duration> {
+            self.slept.lock().unwrap().clone()
         }
     }
 
@@ -63,6 +81,13 @@ mod fake {
 
         fn unix_millis(&self) -> u64 {
             1_800_000_000_000 + self.passed.lock().unwrap().as_millis() as u64
+        }
+
+        /// Moves time on at once.
+        fn sleep(&self, time: Duration) -> Sleep<'_> {
+            self.slept.lock().unwrap().push(time);
+            self.advance(time);
+            Box::pin(std::future::ready(()))
         }
     }
 }

@@ -70,6 +70,10 @@ Notes on this table:
   - `obscure-core`: Microsoft auth, version manifests, downloads, Java management, mod loaders, launch command building, Modrinth API client, instance management, and a task queue.
   - A UI crate on top of it. The core stays UI-agnostic and is testable from a CLI first.
 - **UI toolkit: Freya**, pinned to exactly `=0.5.4` (the version OneLauncher uses) with the `engine` feature. Slint and iced are not used. The spike results are in `docs/SPIKE.md`. Freya is added to `Cargo.toml` only when the UI crate is created.
+- **Sign-in and tokens (decided):** Microsoft's device code sign-in, with Obscure's own client ID `ba1e93e6-1db4-40c3-a43a-2b38ed56f1a3` (a public client, no secret). Only the Microsoft refresh token is saved, in the OS keychain: Credential Manager on Windows, the login keychain on macOS, and the Secret Service (through libdbus) on Linux. Access tokens stay in memory.
+  - Obscure never falls back to a file by itself. When no keychain works, sign-in reports that the token could not be stored, and the token goes into a file only the user may read (mode 0600 on Unix, the profile folder's permissions on Windows) only if the player agrees. Otherwise the sign-in lasts until Obscure closes.
+  - Tokens over 2560 bytes, the Windows Credential Manager limit, are refused by the keychain on every system, never cut short.
+  - If Microsoft's new refresh token cannot be saved, the session keeps working for that run, and the player is warned to sign in again next time.
 - **Java version:** Obscure uses the version Mojang lists for each Minecraft version. Minecraft 1.6.1 to 1.6.4 and some old snapshots list none, so Obscure uses Java 8 for them.
 - **Sources:**
   - **OneClient** for the look (GPL-3.0, Rust backend, repository named OneLauncher).
@@ -83,7 +87,7 @@ Obscure supports Windows, macOS, and Linux, each on x86_64 and aarch64, except t
 - Code never relies on path case and uses only portable path handling. Case-insensitive name collisions are tested where they can happen.
 - Platform-specific rules for natives and Java are tested for every operating system and CPU.
 - `cargo deny check` covers all six targets.
-- GitHub Actions runs fmt, clippy, test, and deny on all three systems. No workflow step sends data anywhere outside GitHub.
+- GitHub Actions runs fmt, clippy, test, and deny on all three systems. No workflow step sends project, user, or token data anywhere. Steps may download dependencies and packages.
 
 ## Features
 
@@ -149,6 +153,7 @@ Obscure supports Windows, macOS, and Linux, each on x86_64 and aarch64, except t
 9. **Memory outliers:** one of six Freya spike runs used far more memory than the others (up to about 109 MB), and the cause is unknown. Investigate once the real UI exists.
 10. **Freya on macOS and Linux:** verify its behavior and memory there, including Wayland and X11, once the real UI exists. The spike measured Windows only.
 11. **Release packaging and signing:** decide how to package and sign releases on each platform.
+   - On macOS, the keychain lets only the app that saved an item read it without asking. An unsigned build counts as a new app after every update, so macOS will ask the player to allow access to the saved sign-in again. Signing releases avoids that.
 12. **Non-ASCII folders on Windows:** Java could not load files from a folder whose name uses characters outside the system's language, such as a Japanese username on an English system. Java 8 and Java 25 both failed, so this affects where game files can be stored. Characters inside the system's code page, such as "café" on an English system, worked.
    - For now, Obscure refuses game and instance folders with any non-ASCII character on Windows, with a clear error. This is stricter than needed, but exact without unsafe code.
    - The default data folder must not depend on a non-ASCII username: when the user folder's path is not ASCII, the default must be somewhere else. Decide where with the UI.
@@ -161,6 +166,8 @@ Obscure supports Windows, macOS, and Linux, each on x86_64 and aarch64, except t
 17. **Unused loader libraries:** loader profiles and libraries are shared between instances and kept when no instance uses them any more. Decide when and how to clean them up, without scanning in the background.
 18. **Next content types:** resource packs and shaders are the next content types after mods. They need their own folders, file rules, and update checks.
 19. **Duplicate mods from dependencies (known limit):** a mod added by hand has no Modrinth record, so a dependency install cannot tell that it is already there and may install a second copy. Decide whether to identify hand-added mods, for example by their hash, before installing dependencies.
+20. **Browser sign-in:** add Microsoft's browser sign-in (authorization code with PKCE and a loopback redirect) next to the device code. It needs no new host, since the page opens in the player's browser. Decide whether the UI offers both at once.
+21. **Two Obscure processes and one refresh token (known limit):** Microsoft replaces the refresh token on every renewal. Renewals are serialized within one process, but two processes renewing the same account at once, for example the launcher and the CLI, can each use the same token, and the loser's saved token may stop working, so that account must sign in again. Decide whether to lock across processes.
 
 ## Suggested build order
 

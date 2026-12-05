@@ -132,6 +132,53 @@ pub enum Error {
 
     #[error("the instance's Minecraft version or loader changed: look for the mod again")]
     InstanceChanged,
+
+    // Sign-in. None of these carry a token, a name, or a server's answer.
+    #[error("the sign-in code expired before it was used: start again")]
+    SignInExpired,
+
+    #[error("the sign-in was declined")]
+    SignInDeclined,
+
+    #[error("the sign-in was cancelled")]
+    SignInCancelled,
+
+    #[error("the saved sign-in is no longer valid: sign in again")]
+    SignInAgain,
+
+    #[error("{0}")]
+    Xbox(crate::auth::XboxProblem),
+
+    #[error("this Microsoft account does not own Minecraft: Java Edition")]
+    NotOwned,
+
+    #[error(
+        "this account has no Minecraft player name yet: choose one at minecraft.net, then sign in again"
+    )]
+    NoProfile,
+
+    #[error(
+        "Mojang has not approved Obscure for Minecraft sign-in yet, so signing in is not possible for now. This is not a problem with your account."
+    )]
+    AppNotApproved,
+
+    #[error("Microsoft refused Obscure's app registration for this sign-in")]
+    AppRegistration,
+
+    #[error("sign-in failed at the {step} step (status {status})")]
+    SignInFailed { step: &'static str, status: u16 },
+
+    #[error("unexpected answer at the {0} step of sign-in")]
+    SignInAnswer(&'static str),
+
+    #[error("the sign-in address is not a Microsoft address, so it is not shown")]
+    UnsafeSignInAddress,
+
+    #[error("there is no such account")]
+    AccountNotFound,
+
+    #[error("the saved sign-in cannot be used: {0}")]
+    Storage(crate::auth::StorageProblem),
 }
 
 impl From<reqwest::Error> for Error {

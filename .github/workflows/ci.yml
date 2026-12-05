@@ -1,5 +1,6 @@
 # Runs every project check on every supported operating system.
-# No step may send data anywhere outside GitHub.
+# No step may send project, user, or token data anywhere. Steps may download
+# dependencies and packages.
 name: CI
 
 on: [push, pull_request]
@@ -22,6 +23,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The Linux keychain store links against libdbus. `apt-get update`
+      # downloads package lists from the sources GitHub configures on its
+      # Ubuntu runners, and the install downloads libdbus-1-dev, plus a
+      # matching libdbus-1-3 or pkg-config if the image lacks them. Nothing
+      # about the project is sent.
+      - name: Install libdbus (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends libdbus-1-dev pkg-config
       - name: Install Rust
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt,clippy

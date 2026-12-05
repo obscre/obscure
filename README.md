@@ -49,6 +49,20 @@ Obscure requests no other Modrinth path. In particular, it never calls Modrinth'
 
 By default, the hashes are only those of mods Obscure installed from Modrinth and that have not changed since. Mods you added by hand are sent only if you ask for them to be checked too. Modrinth can tell from these hashes which mods are in the instance, which is how the check works. The request contains nothing else about you or your computer.
 
+### Requests for sign-in
+
+Sign-in uses Microsoft's device code: Obscure shows a short code and a Microsoft address, and you enter the code there on any device. Never enter a code that someone else gave you. Sign-in requests are never redirected, and tokens are never put in an address.
+
+| Request | When |
+|---|---|
+| `login.microsoftonline.com/consumers/oauth2/v2.0/devicecode`, with Obscure's client ID and the scopes `XboxLive.signin offline_access` | When you start a sign-in |
+| `login.microsoftonline.com/consumers/oauth2/v2.0/token`, at the interval Microsoft gives (5 seconds or more) | While Obscure waits for you to enter the code, for at most the code's lifetime |
+| The same address, with the saved refresh token | Before a launch, when the Minecraft token has less than five minutes left |
+| `user.auth.xboxlive.com/user/authenticate`, then `xsts.auth.xboxlive.com/xsts/authorize` | After you sign in, and at each of those renewals |
+| `api.minecraftservices.com/authentication/login_with_xbox`, `/entitlements/mcstore`, and `/minecraft/profile` | The same: to get the Minecraft token, check that the account owns Minecraft: Java Edition, and read your player name and UUID |
+
+Only Microsoft's refresh token is saved, in your system's keychain: Credential Manager on Windows, the keychain on macOS, and the Secret Service on Linux. If there is none, Obscure asks before keeping it in a file only your user account can read. Otherwise the sign-in lasts until Obscure closes.
+
 ### Proxies
 
 If the `HTTPS_PROXY` or `ALL_PROXY` environment variable is set, Obscure connects through that proxy, except for hosts in `NO_PROXY`. It ignores the proxy in your system settings. The list above still applies.

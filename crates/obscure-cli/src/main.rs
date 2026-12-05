@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use obscure_core::Result;
+use obscure_core::auth::{self, AccountSummary, Accounts, Cancel, Endpoints, Saved, Storage};
 use obscure_core::clock::SystemClock;
 use obscure_core::content::{self, Origin};
 use obscure_core::hash::{Algorithm, hash_file};
@@ -40,7 +41,10 @@ const USAGE: &str = "usage:
   obscure-cli instances <folder> mods <id> update <game folder> [all]
   obscure-cli instances <folder> mods <id> <enable|disable|remove> <file>
   obscure-cli modrinth search <query> [<minecraft version> [<loader>]]
-  obscure-cli loaders <fabric|quilt> <minecraft version>";
+  obscure-cli loaders <fabric|quilt> <minecraft version>
+  obscure-cli accounts <folder> login
+  obscure-cli accounts <folder> list
+  obscure-cli accounts <folder> remove <id>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -54,6 +58,7 @@ fn main() -> ExitCode {
         ["instances", folder, ref command @ ..] => instances(Path::new(folder), command),
         ["modrinth", "search", query, ref filters @ ..] => search(query, filters),
         ["loaders", kind, minecraft] => loaders(kind, minecraft),
+        ["accounts", folder, ref command @ ..] => accounts(Path::new(folder), command),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::FAILURE;
@@ -357,4 +362,98 @@ fn show_args(installed: Installed, game_dir: PathBuf) -> Result<()> {
         println!("{argument}");
     }
     Ok(())
+}
+
+/// Never prints a token: it only ever has the summary, the code, and errors,
+/// none of which hold one.
+fn accounts(folder: &Path, command: &[&str]) -> Result<()> {
+    let keychain = auth::os_keychain().ok();
+    let accounts = Accounts::open(
+        folder,
+        keychain,
+        Client::new()?,
+        Arc::new(SystemClock),
+        Endpoints::official(),
+    )?;
+    match command {
+        ["login"] => login(&accounts),
+        ["list"] => {
+            for account in accounts.list() {
+                println!("{}", describe(&account));
+            }
+            Ok(())
+        }
+        ["remove", id] => run(accounts.remove(&id.parse()?)),
+        _ => {
+            eprintln!("{USAGE}");
+            Ok(())
+        }
+    }
+}
+
+fn login(accounts: &Accounts) -> Result<()> {
+    let code = run(accounts.begin_sign_in())?;
+    println!(
+        "Open {} and enter the code {}",
+        code.verification_uri, code.user_code
+    );
+    println!("Never enter a code that someone else gave you.");
+    let signed_in = run(accounts.finish_sign_in(&code, &Cancel::new()))?;
+    println!("Signed in: {}", describe(&signed_in.account));
+    if let Saved::StorageUnavailable(problem) = signed_in.saved {
+        println!("The sign-in was not saved: {problem}.");
+        println!("Keep it in a file that only your user account can read? [y/N]");
+        let mut answer = String::new();
+        std::io::stdin().read_line(&mut answer)?;
+        if answer.trim().eq_ignore_ascii_case("y") {
+            run(accounts.store_in_file(&signed_in.account.id))?;
+            println!("Saved in a file.");
+        } else {
+            println!("Not saved: it lasts until this command ends.");
+        }
+    }
+    Ok(())
+}
+
+fn describe(account: &AccountSummary) -> String {
+    let storage = match account.storage {
+        Storage::Keychain => "keychain",
+        Storage::File => "file",
+        Storage::ThisRunOnly => "not saved",
+    };
+    let mut line = format!(
+        "{}  {}  {}  {storage}",
+        account.id, account.name, account.uuid
+    );
+    if account.needs_sign_in {
+        line += "  (sign in again)";
+    }
+    if account.selected {
+        line += "  (selected)";
+    }
+    line
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The CLI prints only this line, the code and address, and error messages,
+    /// which obscure-core's tests check hold no token.
+    #[test]
+    fn an_account_is_shown_without_any_token() {
+        let account = AccountSummary {
+            id: "abc123".parse().unwrap(),
+            uuid: "0123456789abcdef0123456789abcdef".to_owned(),
+            name: "Player_1".to_owned(),
+            storage: Storage::Keychain,
+            needs_sign_in: true,
+            selected: true,
+        };
+        assert_eq!(
+            describe(&account),
+            "abc123  Player_1  0123456789abcdef0123456789abcdef  keychain  (sign in again)  (selected)"
+        );
+        assert_eq!(format!("{account:?}"), "AccountSummary { .. }");
+    }
 }

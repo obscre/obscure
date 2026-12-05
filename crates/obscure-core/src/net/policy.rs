@@ -18,6 +18,8 @@ pub enum Profile {
     Modrinth,
     /// The official Fabric and Quilt servers only.
     Loaders,
+    /// Microsoft, Xbox, and Minecraft sign-in only.
+    SignIn,
 }
 
 const DEFAULT_HOSTS: &[&str] = &[
@@ -56,6 +58,30 @@ const MODPACK_HOSTS: &[&str] = &[
 ];
 
 const MODRINTH_HOSTS: &[&str] = &["api.modrinth.com", "cdn.modrinth.com"];
+
+const SIGN_IN_HOSTS: &[&str] = &[
+    "login.microsoftonline.com",
+    "user.auth.xboxlive.com",
+    "xsts.auth.xboxlive.com",
+    "api.minecraftservices.com",
+];
+
+/// The only paths Obscure requests on the sign-in hosts, under any profile.
+const SIGN_IN_PATHS: &[(&str, &str)] = &[
+    (
+        "login.microsoftonline.com",
+        "/consumers/oauth2/v2.0/devicecode",
+    ),
+    ("login.microsoftonline.com", "/consumers/oauth2/v2.0/token"),
+    ("user.auth.xboxlive.com", "/user/authenticate"),
+    ("xsts.auth.xboxlive.com", "/xsts/authorize"),
+    (
+        "api.minecraftservices.com",
+        "/authentication/login_with_xbox",
+    ),
+    ("api.minecraftservices.com", "/entitlements/mcstore"),
+    ("api.minecraftservices.com", "/minecraft/profile"),
+];
 
 pub(crate) const LOADER_HOSTS: &[&str] = &[
     "maven.fabricmc.net",
@@ -123,6 +149,15 @@ fn check_modrinth_path(url: &Url) -> Result<()> {
     }
 }
 
+/// No query either: sign-in sends everything in the body.
+fn check_sign_in_path(host: &str, url: &Url) -> Result<()> {
+    let known = SIGN_IN_PATHS.contains(&(host, url.path()));
+    match known && url.query().is_none() && url.fragment().is_none() {
+        true => Ok(()),
+        false => Err(Error::PathRefused(host.to_owned())),
+    }
+}
+
 impl Profile {
     /// Allows only plain HTTPS addresses on a listed host.
     pub(super) fn check(self, url: &Url) -> Result<()> {
@@ -145,12 +180,16 @@ impl Profile {
             Self::ModpackInstall => DEFAULT_HOSTS.contains(&host) || MODPACK_HOSTS.contains(&host),
             Self::Modrinth => MODRINTH_HOSTS.contains(&host),
             Self::Loaders => LOADER_HOSTS.contains(&host),
+            Self::SignIn => SIGN_IN_HOSTS.contains(&host),
         };
         if !allowed {
             return Err(refused(url));
         }
         if host == "api.modrinth.com" {
             check_modrinth_path(url)?;
+        }
+        if SIGN_IN_HOSTS.contains(&host) {
+            check_sign_in_path(host, url)?;
         }
         Ok(())
     }
@@ -172,8 +211,7 @@ mod tests {
     #[test]
     fn github_and_gitlab_are_only_for_modpack_installs() {
         for host in DEFAULT_HOSTS {
-            // A path Modrinth's API allows, which other hosts do not care about.
-            let url = format!("https://{host}/v2/search");
+            let url = format!("https://{host}{}", allowed_path(host));
             assert!(allows(Profile::Default, &url), "{host}");
             assert!(allows(Profile::ModpackInstall, &url), "{host}");
         }
@@ -290,12 +328,66 @@ mod tests {
         }
     }
 
-    const PROFILES: [Profile; 4] = [
+    const PROFILES: [Profile; 5] = [
         Profile::Default,
         Profile::ModpackInstall,
         Profile::Modrinth,
         Profile::Loaders,
+        Profile::SignIn,
     ];
+
+    /// A path the host allows: Modrinth's search, which other hosts do not
+    /// care about, or a sign-in path.
+    fn allowed_path(host: &str) -> &'static str {
+        let sign_in = SIGN_IN_PATHS.iter().find(|(known, _)| *known == host);
+        sign_in.map_or("/v2/search", |(_, path)| path)
+    }
+
+    #[test]
+    fn sign_in_stays_on_its_hosts_and_paths() {
+        for (host, path) in SIGN_IN_PATHS {
+            let url = format!("https://{host}{path}");
+            assert!(allows(Profile::SignIn, &url), "{url}");
+            assert!(allows(Profile::Default, &url), "{url}");
+            assert!(!allows(Profile::Modrinth, &url), "{url}");
+            for other in [
+                format!("{url}?x=1"),
+                format!("{url}#x"),
+                format!("{url}/"),
+                format!("{url}/x"),
+                format!("https://{host}{}", path.to_uppercase()),
+                format!("https://{host}/"),
+            ] {
+                for profile in PROFILES {
+                    assert!(!allows(profile, &other), "{other}");
+                }
+            }
+        }
+        for url in [
+            "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+            "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode/../authorize",
+            "https://login.microsoftonline.com/consumers/oauth2/v2.0/%74oken",
+            "https://api.minecraftservices.com/minecraft/profile/skins",
+            "https://user.auth.xboxlive.com/xsts/authorize",
+            "https://login.live.com/oauth20_token.srf",
+            "https://sisu.xboxlive.com/authorize",
+            "https://api.minecraftservices.com/../minecraft/profile/../../player/attributes",
+        ] {
+            for profile in PROFILES {
+                assert!(!allows(profile, url), "{url}");
+            }
+        }
+        for host in [
+            "textures.minecraft.net",
+            "api.modrinth.com",
+            "piston-data.mojang.com",
+        ] {
+            assert!(
+                !allows(Profile::SignIn, &format!("https://{host}/v2/search")),
+                "{host}"
+            );
+        }
+    }
 
     #[test]
     fn lookalike_and_unusual_addresses_are_refused() {

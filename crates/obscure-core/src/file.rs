@@ -40,14 +40,22 @@ impl Drop for TempPath {
 impl PendingFile {
     /// Creates missing parent folders.
     pub fn create(dest: &Path) -> Result<Self> {
+        Self::create_with(dest, false)
+    }
+
+    fn create_with(dest: &Path, private: bool) -> Result<Self> {
         // The same folder, because a rename cannot cross drives.
         let folder = dest.parent().unwrap_or(Path::new(""));
         fs::create_dir_all(folder)?;
 
         let n = COUNTER.fetch_add(1, Ordering::Relaxed);
         let temp = TempPath(folder.join(format!(".obscure-{}-{n}.tmp", std::process::id())));
+        let file = match private {
+            true => create_private(&temp.0)?,
+            false => File::create(&temp.0)?,
+        };
         Ok(Self {
-            file: File::create(&temp.0)?,
+            file,
             temp,
             dest: dest.to_path_buf(),
         })
@@ -88,6 +96,35 @@ pub fn write_atomic(dest: &Path, data: &[u8]) -> Result<()> {
     pending.write_all(data)?;
     pending.file.sync_all()?;
     pending.commit()
+}
+
+/// Like [`write_atomic`], for a file only the user may read. On Unix the file
+/// is created with mode 0600 before anything is written to it. On Windows it
+/// has the permissions of the folder it is in, which in the user's profile
+/// allow only the user, administrators, and the system.
+pub fn write_private(dest: &Path, data: &[u8]) -> Result<()> {
+    let mut pending = PendingFile::create_with(dest, true)?;
+    pending.write_all(data)?;
+    pending.file.sync_all()?;
+    pending.commit()
+}
+
+#[cfg(unix)]
+fn create_private(path: &Path) -> io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+}
+
+#[cfg(not(unix))]
+fn create_private(path: &Path) -> io::Result<File> {
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
 }
 
 /// Far longer than writing any file takes.
@@ -159,5 +196,21 @@ mod tests {
 
         assert_eq!(fs::read(&path).unwrap(), b"old");
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn private_files_replace_and_are_only_for_the_user() {
+        let dir = TestDir::new();
+        let path = dir.path().join("secret.json");
+        fs::write(&path, b"old").unwrap();
+        write_private(&path, b"new").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"new");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
     }
 }

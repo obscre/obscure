@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 pub mod archive;
+pub mod auth;
 pub mod clock;
 pub mod content;
 mod error;

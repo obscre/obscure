@@ -8,7 +8,7 @@ mod download;
 mod policy;
 
 pub use client::Client;
-pub(crate) use client::MAX_RETRY_AFTER;
+pub(crate) use client::{Exchange, MAX_RETRY_AFTER};
 pub use download::{Download, Progress};
 pub use policy::Profile;
 pub(crate) use policy::is_modrinth_id;
