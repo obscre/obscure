@@ -6,13 +6,16 @@
 #![forbid(unsafe_code)]
 
 pub mod archive;
+pub mod clock;
 mod error;
 pub mod file;
 pub mod hash;
 pub mod install;
+pub mod instance;
 pub mod launch;
 pub mod net;
 pub mod path;
+pub mod task;
 #[cfg(test)]
 mod testing;
 

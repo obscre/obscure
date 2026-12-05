@@ -40,6 +40,26 @@ pub enum Error {
     #[error("a file's path would be longer than Windows allows: choose a shorter folder")]
     PathTooLong,
 
+    #[error(
+        "Java cannot use folders with non-ASCII characters on Windows: choose a folder such as C:\\Obscure"
+    )]
+    FolderNotAscii,
+
+    #[error("invalid instance settings: {0}")]
+    InvalidSettings(&'static str),
+
+    #[error("these instance settings are from a newer version of Obscure (schema {found})")]
+    NewerSettings { found: u32 },
+
+    #[error("a task is still queued or running for this instance")]
+    InstanceBusy,
+
+    #[error("cancelled")]
+    Cancelled,
+
+    #[error("only failed or cancelled tasks can be retried")]
+    NotRetryable,
+
     #[error("not a SHA-1 or SHA-512 hash")]
     InvalidChecksum,
 

@@ -19,14 +19,19 @@ const WINDOWS: Platform = ALL[0];
 const ARM_LINUX: Platform = ALL[5];
 
 /// A stand-in for Mojang's servers, with one small version called "test".
-struct Mojang {
+pub(crate) struct Mojang {
     server: Server,
     files: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     dir: TestDir,
 }
 
 impl Mojang {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
+        Self::with_natives(0)
+    }
+
+    /// Adds this many more native files, to make extraction take a while.
+    pub(crate) fn with_natives(extra: usize) -> Self {
         let files = Arc::new(Mutex::new(HashMap::<String, Vec<u8>>::new()));
         let served = files.clone();
         let server = Server::start(move |target, _, stream| {
@@ -41,7 +46,7 @@ impl Mojang {
             files,
             dir: TestDir::new(),
         };
-        mojang.publish();
+        mojang.publish(extra);
         mojang
     }
 
@@ -59,7 +64,7 @@ impl Mojang {
         file
     }
 
-    fn publish(&self) {
+    fn publish(&self, extra_natives: usize) {
         let with = |mut file: Value, key: &str, value: &str| {
             file[key] = value.into();
             file
@@ -67,6 +72,11 @@ impl Mojang {
         let mut jar = ZipWriter::new(Cursor::new(Vec::new()));
         for name in ["lwjgl.dll", "META-INF/MANIFEST.MF"] {
             jar.start_file(name, SimpleFileOptions::default()).unwrap();
+            jar.write_all(b"native").unwrap();
+        }
+        for n in 0..extra_natives {
+            jar.start_file(format!("more/{n}.dll"), SimpleFileOptions::default())
+                .unwrap();
             jar.write_all(b"native").unwrap();
         }
         let natives = self.add("natives", &jar.finish().unwrap().into_inner());
@@ -120,13 +130,22 @@ impl Mojang {
         );
     }
 
-    fn install(&self, id: &str, computer: Platform) -> Result<Installed> {
+    pub(crate) fn sources(&self) -> Sources {
         let url = |path: &str| self.server.url(&format!("{HOST}/{path}"));
         let mut sources = Sources::mojang();
         sources.versions = url("versions");
         sources.runtimes = url("runtimes");
         sources.assets = url("").trim_end_matches('/').to_owned();
-        let (root, client) = (self.dir.path(), Client::for_tests(&[HOST]));
+        sources
+    }
+
+    pub(crate) fn client() -> Client {
+        Client::for_tests(&[HOST])
+    }
+
+    fn install(&self, id: &str, computer: Platform) -> Result<Installed> {
+        let sources = self.sources();
+        let (root, client) = (self.dir.path(), Self::client());
         let instance = root.join("instance");
         let install = install_from(&sources, &client, id, computer, root, &instance, |_| {});
         run(is_send(install))

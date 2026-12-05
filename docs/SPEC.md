@@ -146,10 +146,14 @@ Obscure supports Windows, macOS, and Linux, each on x86_64 and aarch64, except t
 9. **Memory outliers:** one of six Freya spike runs used far more memory than the others (up to about 109 MB), and the cause is unknown. Investigate once the real UI exists.
 10. **Freya on macOS and Linux:** verify its behavior and memory there, including Wayland and X11, once the real UI exists. The spike measured Windows only.
 11. **Release packaging and signing:** decide how to package and sign releases on each platform.
-12. **Non-ASCII folders on Windows:** Java could not load files from a folder whose name uses characters outside the system's language, such as a Japanese username on an English system. Java 8 and Java 25 both failed, so this affects where game files can be stored.
+12. **Non-ASCII folders on Windows:** Java could not load files from a folder whose name uses characters outside the system's language, such as a Japanese username on an English system. Java 8 and Java 25 both failed, so this affects where game files can be stored. Characters inside the system's code page, such as "café" on an English system, worked.
+   - For now, Obscure refuses game and instance folders with any non-ASCII character on Windows, with a clear error. This is stricter than needed, but exact without unsafe code.
+   - The default data folder must not depend on a non-ASCII username: when the user folder's path is not ASCII, the default must be somewhere else. Decide where with the UI.
+   - A proper check against the system code page is a later option.
 13. **Long classpaths:** above 24,000 characters on Windows, Obscure passes the classpath in the `CLASSPATH` variable instead of `-cp`. This was measured on Windows only. Verify Forge and NeoForge launches with it when mod loaders are added.
 14. **Minecraft on ARM Linux:** unsupported for now. Mojang ships neither a Java runtime nor LWJGL for it, in any version, so installing stops with a clear error. Supporting it would need LWJGL from a host that is not on the network allowlist.
 15. **Refreshing Java runtimes:** Obscure keeps the runtime it first installed, so it misses Mojang's later security updates. Decide when to look for a newer one, without any background network calls.
+16. **JVM arguments from modpacks:** JVM arguments that come from a modpack must never be applied silently. Decide how the user reviews and accepts them when modpack installs are added.
 
 ## Suggested build order
 

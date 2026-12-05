@@ -17,3 +17,12 @@ Obscure is licensed under GPL-3.0-only. This file lists every file or function a
 | `crates/obscure-core/src/net/download.rs` | `packages/oneclient_net/src/download.rs` | `54c013f995e5b0bcad392789d17b8754576690fa` | Verified downloads and the rules for retrying them |
 | `crates/obscure-core/src/launch/arguments.rs` | `packages/oneclient_mc/src/arguments.rs` | `54c013f995e5b0bcad392789d17b8754576690fa` | Building the classpath, JVM arguments, and game arguments |
 | `crates/obscure-core/src/install/java.rs` | `packages/oneclient_java/src/vendors/mojang.rs` | `54c013f995e5b0bcad392789d17b8754576690fa` | Reading Mojang's list of Java runtimes and their files |
+
+## Design references (no code copied)
+
+These shaped Obscure's design. No code was copied from them, so their files carry no notice.
+
+| Obscure file | Reference | Project and license | What was used |
+|---|---|---|---|
+| `crates/obscure-core/src/task/mod.rs` | `packages/app-lib/src/install/model.rs`, `control.rs` | Modrinth App (`modrinth/code`), GPL-3.0-only | The task model: an ID, a state, progress, and an error message for each job, and cancelling |
+| `crates/obscure-core/src/task/mod.rs` | `packages/oneclient_events/src/progress.rs` | OneLauncher (`Polyfrost/OneLauncher`, commit `54c013f995e5b0bcad392789d17b8754576690fa`), GPL-3.0-only | Ending a task automatically when its work stops unexpectedly |

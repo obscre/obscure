@@ -7,18 +7,29 @@
 
 use std::path::{Path, PathBuf, absolute};
 use std::process::ExitCode;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use obscure_core::Result;
+use obscure_core::clock::SystemClock;
 use obscure_core::hash::{Algorithm, hash_file};
 use obscure_core::install::{self, Installed};
+use obscure_core::instance::{InstanceId, Instances};
 use obscure_core::launch::{Account, LaunchOptions, Platform, Version, launch_arguments};
 use obscure_core::net::{Client, Download, Profile, Progress};
+use obscure_core::task::{Job, Jobs, Queue, TaskInfo, TaskState};
 
 const USAGE: &str = "usage:
   obscure-cli hash <file>
   obscure-cli download <url> <file> <sha1 or sha512>
   obscure-cli args <version.json>
-  obscure-cli install <version> <folder>";
+  obscure-cli install <version> <folder>
+  obscure-cli instances <folder> list
+  obscure-cli instances <folder> create <name> <version>
+  obscure-cli instances <folder> rename <id> <name>
+  obscure-cli instances <folder> delete <id>
+  obscure-cli instances <folder> duplicate <id> <name> [<game folder>]
+  obscure-cli instances <folder> install <id> <game folder>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -29,6 +40,7 @@ fn main() -> ExitCode {
         ["download", url, file, hash] => download(url, Path::new(file), hash),
         ["args", file] => args_of(Path::new(file)),
         ["install", version, folder] => install(version, Path::new(folder)),
+        ["instances", folder, ref command @ ..] => instances(Path::new(folder), command),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::FAILURE;
@@ -106,6 +118,95 @@ fn install(version: &str, folder: &Path) -> Result<()> {
     eprintln!();
     println!("{}", installed.java.display());
     show_args(installed, game_dir)
+}
+
+fn instances(folder: &Path, command: &[&str]) -> Result<()> {
+    let clock = Arc::new(SystemClock);
+    let instances = Instances::open(folder, Platform::current().os, clock.clone())?;
+    match *command {
+        ["list"] => {
+            for entry in instances.list()? {
+                match entry {
+                    Ok(instance) => {
+                        let settings = &instance.settings;
+                        println!(
+                            "{}  {}  ({})",
+                            settings.id, settings.name, settings.minecraft
+                        );
+                    }
+                    Err(unreadable) => {
+                        println!("{}  unreadable: {}", unreadable.id, unreadable.error)
+                    }
+                }
+            }
+        }
+        ["create", name, version] => println!("{}", instances.create(name, version)?.id()),
+        ["rename", id, name] => drop(instances.rename(&id.parse()?, name)?),
+        ["delete", id] => instances.delete(&id.parse()?)?,
+        ["duplicate", id, name] => {
+            let no = AtomicBool::new(false);
+            println!(
+                "{}",
+                instances.duplicate(&id.parse()?, name, &no, |_| {})?.id()
+            );
+        }
+        ["duplicate", id, name, game] => run_task(
+            instances,
+            game,
+            Job::Duplicate {
+                source: id.parse()?,
+                name: (*name).to_owned(),
+            },
+        )?,
+        ["install", id, game] => run_task(
+            instances,
+            game,
+            Job::Install {
+                instance: id.parse::<InstanceId>()?,
+            },
+        )?,
+        _ => eprintln!("{USAGE}"),
+    }
+    Ok(())
+}
+
+/// Runs one job through the task queue, showing what observers see.
+fn run_task(instances: Instances, game: &str, job: Job) -> Result<()> {
+    let jobs = Jobs::new(
+        Client::new()?,
+        Path::new(game),
+        Platform::current(),
+        instances.clone(),
+    )?;
+    let history = instances.root().join("tasks.json");
+    run(async move {
+        let observer = |info: &TaskInfo| match (info.state, info.progress) {
+            (TaskState::Running, Some(p)) => {
+                eprint!(
+                    "\r{}/{} files, {} MB ",
+                    p.files,
+                    p.total_files,
+                    p.bytes >> 20
+                );
+            }
+            (state, _) => eprintln!(
+                "\ntask {} {:?}: {state:?} {}",
+                info.id.0,
+                info.name,
+                info.error.as_deref().unwrap_or("")
+            ),
+        };
+        let queue = Queue::new(
+            jobs,
+            history,
+            Arc::new(SystemClock),
+            tokio::runtime::Handle::current(),
+            observer,
+        );
+        queue.submit(job)?;
+        queue.wait_idle().await;
+        Ok(())
+    })
 }
 
 /// Shows how a version would be started here, without the player's details.

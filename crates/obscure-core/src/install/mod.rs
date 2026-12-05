@@ -9,6 +9,7 @@ mod java;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf, absolute};
+use std::sync::Arc;
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -20,18 +21,18 @@ use crate::archive::extract_zip;
 use crate::file::{remove_abandoned, write_atomic};
 use crate::launch::{Arch, Os, Platform, Version};
 use crate::net::{Client, Download, Profile, Progress};
-use crate::path::safe_join;
+use crate::path::{MAX_WINDOWS_PATH, safe_join, windows_length};
 use crate::{Error, Result};
 
 /// Where Mojang's lists and assets are. Every other address comes from them.
-struct Sources {
-    versions: String,
-    runtimes: String,
-    assets: String,
+pub(crate) struct Sources {
+    pub versions: String,
+    pub runtimes: String,
+    pub assets: String,
 }
 
 impl Sources {
-    fn mojang() -> Self {
+    pub(crate) fn mojang() -> Self {
         Self {
             versions: "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json".to_owned(),
             runtimes: "https://launchermeta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c39df7210883d12871/all.json".to_owned(),
@@ -46,11 +47,8 @@ const SHARED_FOLDERS: [&str; 5] = ["assets", "java", "libraries", "lists", "vers
 const MAX_LIST: usize = 16 << 20;
 /// The largest set of natives is 24 MB.
 const MAX_NATIVES: u64 = 256 << 20;
-/// Windows cannot start Java from a longer path, or the game in a longer folder,
-/// even when long paths are turned on.
-const MAX_WINDOWS_PATH: usize = 259;
 /// The longest path in the natives folder, with room for what the game adds.
-const NATIVES_ROOM: usize = 100;
+pub(crate) const NATIVES_ROOM: usize = 100;
 
 /// Everything needed to launch. All paths are absolute.
 #[derive(Debug)]
@@ -71,6 +69,10 @@ pub struct Installed {
 ///
 /// Run it again to resume or repair an install. If nothing is missing or
 /// damaged, it makes no network requests.
+///
+/// Dropping the future stops the install, but extraction already under way
+/// finishes first. `on_progress` is dropped only once nothing is left running,
+/// so a caller can wait for that before retrying.
 pub async fn install(
     client: &Client,
     id: &str,
@@ -83,7 +85,7 @@ pub async fn install(
     install_from(&sources, client, id, computer, root, instance, on_progress).await
 }
 
-async fn install_from(
+pub(crate) async fn install_from(
     sources: &Sources,
     client: &Client,
     id: &str,
@@ -129,12 +131,16 @@ async fn install_from(
     if platform.os == Os::Windows {
         check_lengths(&files, &natives_dir)?;
     }
+    let on_progress = Arc::new(on_progress);
+    let report = on_progress.clone();
     client
-        .download_all(Profile::Default, files, on_progress)
+        .download_all(Profile::Default, files, move |update| report(update))
         .await?;
 
     let (java, natives_dest) = (java::program(&java_dir, platform.os), natives_dir.clone());
     let finish = spawn_blocking(move || -> Result<PathBuf> {
+        // Keeps the callback alive until this ends, even if the install is dropped.
+        let _running = on_progress;
         // The game starts in the instance's folder, even if nothing is extracted.
         fs::create_dir_all(&natives_dest)?;
         for jar in natives {
@@ -219,13 +225,13 @@ async fn find<T: DeserializeOwned, U>(
 }
 
 fn check_lengths(files: &[Download], natives_dir: &Path) -> Result<()> {
-    let length = |path: &Path| path.to_string_lossy().encode_utf16().count();
-    let longest = files.iter().map(|file| length(&file.dest)).max();
-    if longest.max(Some(length(natives_dir) + NATIVES_ROOM)) > Some(MAX_WINDOWS_PATH) {
+    let longest = files.iter().map(|file| windows_length(&file.dest)).max();
+    let natives = windows_length(natives_dir) + NATIVES_ROOM;
+    if longest.max(Some(natives)) > Some(MAX_WINDOWS_PATH) {
         return Err(Error::PathTooLong);
     }
     Ok(())
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

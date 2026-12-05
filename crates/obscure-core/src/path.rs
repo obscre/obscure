@@ -1,11 +1,41 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Obscure contributors
 
-//! Joining paths that come from archives and manifests.
+//! Joining paths that come from archives and manifests, and checking the
+//! folders that game files go into.
 
 use std::path::{Path, PathBuf};
 
+use crate::launch::Os;
 use crate::{Error, Result};
+
+/// Windows cannot start Java from a longer path, or the game in a longer folder,
+/// even when long paths are turned on.
+pub(crate) const MAX_WINDOWS_PATH: usize = 259;
+
+/// The length Windows counts.
+pub(crate) fn windows_length(path: &Path) -> usize {
+    path.to_string_lossy().encode_utf16().count()
+}
+
+/// Checks a folder that game files or instances will go into, leaving `room`
+/// characters for what goes inside it.
+///
+/// On Windows, Java cannot open files whose path has characters outside the
+/// system's code page. Any non-ASCII character is refused there, which is
+/// stricter than needed, but exact without asking Windows.
+pub fn check_game_folder(folder: &Path, os: Os, room: usize) -> Result<()> {
+    if os != Os::Windows {
+        return Ok(());
+    }
+    if !folder.to_string_lossy().is_ascii() {
+        return Err(Error::FolderNotAscii);
+    }
+    if windows_length(folder) + room > MAX_WINDOWS_PATH {
+        return Err(Error::PathTooLong);
+    }
+    Ok(())
+}
 
 /// Joins a `/`-separated path onto `base`, refusing anything that could end up
 /// outside it. The Windows rules apply everywhere, so a path is either safe on
@@ -54,6 +84,26 @@ mod tests {
         let base = Path::new("base");
         for path in ["a.txt", "a/b/c.jar", ".hidden", "a..b", "company.txt"] {
             assert_eq!(safe_join(base, path).unwrap(), base.join(path), "{path}");
+        }
+    }
+
+    #[test]
+    fn game_folders_are_checked_only_where_java_needs_it() {
+        use crate::launch::rules::tests::ALL;
+
+        let long = format!("C:\\{}", "a".repeat(250));
+        for (folder, room, windows_ok) in [
+            ("C:\\Obscure", 0, true),
+            ("C:\\Users\\Jürgen\\Obscure", 0, false),
+            ("C:\\Users\\日本\\Obscure", 0, false),
+            (&*long, 6, true),
+            (&*long, 7, false),
+        ] {
+            for platform in ALL {
+                let result = check_game_folder(Path::new(folder), platform.os, room);
+                let ok = platform.os != Os::Windows || windows_ok;
+                assert_eq!(result.is_ok(), ok, "{folder} {platform:?}");
+            }
         }
     }
 
