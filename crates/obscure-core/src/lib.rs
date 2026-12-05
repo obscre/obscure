@@ -9,6 +9,7 @@ pub mod archive;
 mod error;
 pub mod file;
 pub mod hash;
+pub mod install;
 pub mod launch;
 pub mod net;
 pub mod path;

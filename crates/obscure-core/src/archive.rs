@@ -21,7 +21,8 @@ use crate::{Error, Result};
 /// Extracts the files whose names `wanted` accepts, up to `max_bytes` in total.
 ///
 /// If any of them has an unsafe path, is a link, or has the same name as another
-/// when case is ignored, nothing is written. Empty folders are not created.
+/// when case is ignored, nothing is written. Empty folders are not created, and
+/// files already extracted are left alone.
 /// This blocks, so call it off the async threads.
 pub fn extract_zip(
     archive: &Path,
@@ -55,7 +56,7 @@ pub fn extract_zip(
         remaining = remaining
             .checked_sub(written)
             .ok_or(Error::TooLarge { limit: max_bytes })?;
-        file.commit()?;
+        file.commit_if_changed()?;
     }
     Ok(())
 }
@@ -65,6 +66,7 @@ mod tests {
     use std::fs;
     use std::io::Write;
     use std::path::PathBuf;
+    use std::time::{Duration, SystemTime};
 
     use zip::ZipWriter;
     use zip::write::SimpleFileOptions;
@@ -96,6 +98,25 @@ mod tests {
 
         assert_eq!(fs::read(out.join("a/b.dll")).unwrap(), b"lib");
         assert!(!out.join("META-INF").exists());
+    }
+
+    #[test]
+    fn only_changed_files_are_written_again() {
+        let dir = TestDir::new();
+        let zip = make_zip(&dir, &[("same", b"1"), ("damaged", b"2")], None);
+        let extract = || extract_zip(&zip, dir.path(), 100, |_| true).unwrap();
+        extract();
+        let same = dir.path().join("same");
+        let old = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+        let file = File::options().write(true).open(&same).unwrap();
+        file.set_modified(old).unwrap();
+        drop(file);
+        fs::write(dir.path().join("damaged"), b"x").unwrap();
+        extract();
+
+        assert_eq!(fs::metadata(&same).unwrap().modified().unwrap(), old);
+        assert_eq!(fs::read(dir.path().join("damaged")).unwrap(), b"2");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3);
     }
 
     #[test]

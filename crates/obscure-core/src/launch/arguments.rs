@@ -228,6 +228,10 @@ fn placeholder(
         ("game_directory", ..) => text(&options.game_dir)?,
         ("assets_root", ..) => text(&options.assets_dir)?,
         ("assets_index_name", ..) => version.assets.clone(),
+        // The files of this index are in the instance, where older versions look.
+        ("game_assets", ..) if version.assets == "pre-1.6" => {
+            text(&options.game_dir.join("resources"))?
+        }
         ("game_assets", ..) => text(&options.assets_dir.join("virtual").join(&version.assets))?,
         ("natives_directory", ..) => text(&options.natives_dir)?,
         ("classpath", ..) => classpath.to_owned(),

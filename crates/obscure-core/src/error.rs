@@ -25,11 +25,20 @@ pub enum Error {
     #[error("the folder name is not valid Unicode")]
     PathNotUnicode,
 
-    #[error("invalid version file: {0}")]
+    #[error("unexpected data: {0}")]
     Json(#[from] serde_json::Error),
 
     #[error("no value for the placeholder {0:?}")]
     UnresolvedPlaceholder(String),
+
+    #[error("Mojang does not offer {0:?}")]
+    NotOffered(String),
+
+    #[error("Minecraft does not run on ARM Linux yet: Mojang ships no ARM Linux build of LWJGL")]
+    ArmLinux,
+
+    #[error("a file's path would be longer than Windows allows: choose a shorter folder")]
+    PathTooLong,
 
     #[error("not a SHA-1 or SHA-512 hash")]
     InvalidChecksum,

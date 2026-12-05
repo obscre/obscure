@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Obscure contributors
 
-//! These run against a server on this computer. Nothing is sent to the internet.
-
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::net::{TcpListener, TcpStream};
@@ -12,76 +10,12 @@ use std::thread;
 use super::*;
 use crate::hash::Algorithm;
 use crate::net::client::MAX_PARALLEL;
-use crate::testing::TestDir;
+use crate::testing::{Server, TestDir, run, send};
 
 const ALLOWED: &str = "cdn.modrinth.com";
 const ALSO_ALLOWED: &str = "api.modrinth.com";
 const MODPACK_ONLY: &str = "github.com";
 const BANNED: &str = "mc-heads.net";
-
-/// Answers for every test host and records who was asked for what.
-struct Server {
-    port: u16,
-    seen: Arc<Mutex<Vec<String>>>,
-}
-
-impl Server {
-    /// `respond` gets "host/path", how often that was asked before, and the connection.
-    fn start(respond: impl Fn(&str, usize, &mut TcpStream) + Send + Sync + 'static) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        let (respond, log) = (Arc::new(respond), seen.clone());
-        thread::spawn(move || {
-            for stream in listener.incoming() {
-                let (respond, log) = (respond.clone(), log.clone());
-                thread::spawn(move || {
-                    let mut stream = stream.unwrap();
-                    let Some(target) = read_target(&stream) else {
-                        return;
-                    };
-                    let before = {
-                        let mut log = log.lock().unwrap();
-                        log.push(target.clone());
-                        log.iter().filter(|seen| **seen == target).count() - 1
-                    };
-                    respond(&target, before, &mut stream);
-                });
-            }
-        });
-        Self { port, seen }
-    }
-
-    fn url(&self, target: &str) -> String {
-        let (host, path) = target.split_once('/').unwrap();
-        format!("http://{host}:{}/{path}", self.port)
-    }
-
-    fn seen(&self) -> Vec<String> {
-        self.seen.lock().unwrap().clone()
-    }
-}
-
-fn read_target(stream: &TcpStream) -> Option<String> {
-    let mut lines = BufReader::new(stream).lines().map_while(io::Result::ok);
-    let path = lines.next()?.split(' ').nth(1)?.to_owned();
-    let mut host = None;
-    for line in lines.take_while(|line| !line.is_empty()) {
-        let (name, value) = line.split_once(':')?;
-        if name.eq_ignore_ascii_case("host") {
-            host = value.trim().split(':').next().map(str::to_owned);
-        }
-    }
-    Some(host? + &path)
-}
-
-fn send(stream: &mut TcpStream, status: &str, headers: &str, body: &[u8]) {
-    let length = body.len();
-    let head = format!(
-        "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: {length}\r\n{headers}\r\n"
-    );
-    let _ = stream.write_all(&[head.as_bytes(), body].concat());
-}
 
 fn redirect(stream: &mut TcpStream, target: &str) {
     let (host, path) = target.split_once('/').unwrap();
@@ -103,14 +37,6 @@ fn file(server: &Server, target: &str, dir: &TestDir, name: &str, body: &[u8]) -
         checksum: sha1(body),
         size: None,
     }
-}
-
-fn run<T>(future: impl Future<Output = T>) -> T {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    runtime.block_on(future)
 }
 
 fn download(profile: Profile, files: Vec<Download>) -> Result<()> {

@@ -45,7 +45,7 @@ The Modrinth API User-Agent is generic: app name and version only, nothing per-u
 
 ## Platforms
 
-Obscure supports Windows, macOS, and Linux, each on x86_64 and aarch64. Every piece of code must work on all of them.
+Obscure supports Windows, macOS, and Linux, each on x86_64 and aarch64, except that Minecraft cannot be installed on aarch64 Linux for now: Mojang ships no ARM Linux build of LWJGL, the game's native library. Every piece of code must still build and pass its tests on all six.
 
 - Never rely on path case, and use only portable path handling. Test case-insensitive name collisions where they can happen.
 - Test platform-specific rules for natives and Java for every operating system and CPU, not only the one running the tests.

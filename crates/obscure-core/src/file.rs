@@ -11,8 +11,10 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use crate::Result;
+use crate::hash::{Algorithm, hash_file, verify_file};
 
 /// Keeps concurrent writes in one folder off the same temporary file.
 static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -58,6 +60,16 @@ impl PendingFile {
         fs::rename(&temp.0, dest)?;
         Ok(())
     }
+
+    /// Like [`commit`](Self::commit), but leaves an identical file alone, because
+    /// Windows cannot replace one that a running game has loaded.
+    pub fn commit_if_changed(self) -> Result<()> {
+        let hash = hash_file(&self.temp.0, Algorithm::Sha1)?;
+        if verify_file(&self.dest, &hash).is_ok() {
+            return Ok(());
+        }
+        self.commit()
+    }
 }
 
 impl Write for PendingFile {
@@ -78,8 +90,30 @@ pub fn write_atomic(dest: &Path, data: &[u8]) -> Result<()> {
     pending.commit()
 }
 
+/// Far longer than writing any file takes.
+const ABANDONED_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Deletes the temporary files that killed processes left in a folder.
+pub fn remove_abandoned(folder: &Path) {
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            remove_abandoned(&entry.path());
+        } else if name.starts_with(".obscure-") && name.ends_with(".tmp") {
+            let modified = entry.metadata().and_then(|data| data.modified());
+            let age = modified.ok().and_then(|time| time.elapsed().ok());
+            if age.is_some_and(|age| age > ABANDONED_AFTER) {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::time::SystemTime;
+
     use super::*;
     use crate::testing::TestDir;
 
@@ -92,6 +126,25 @@ mod tests {
 
         assert_eq!(fs::read(&path).unwrap(), b"new");
         assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn only_old_temporary_files_are_removed() {
+        let dir = TestDir::new();
+        for (name, hours, stays) in [
+            ("a/.obscure-1-1.tmp", 25, false),
+            ("a/.obscure-1-2.tmp", 23, true),
+            ("a/mod.jar", 25, true),
+        ] {
+            let path = dir.path().join(name);
+            write_atomic(&path, b"half").unwrap();
+            let file = File::options().write(true).open(&path).unwrap();
+            let age = Duration::from_secs(hours * 60 * 60);
+            file.set_modified(SystemTime::now() - age).unwrap();
+            drop(file);
+            remove_abandoned(dir.path());
+            assert_eq!(path.exists(), stays, "{name}");
+        }
     }
 
     #[test]

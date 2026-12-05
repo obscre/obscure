@@ -75,7 +75,7 @@ Notes on this table:
 
 ## Platforms
 
-Obscure supports Windows, macOS, and Linux, each on x86_64 and aarch64. Every piece of code must work on all of them.
+Obscure supports Windows, macOS, and Linux, each on x86_64 and aarch64, except that Minecraft cannot be installed on aarch64 Linux for now: Mojang ships no ARM Linux build of LWJGL, the game's native library. Every piece of code must still build and pass its tests on all six.
 
 - Code never relies on path case and uses only portable path handling. Case-insensitive name collisions are tested where they can happen.
 - Platform-specific rules for natives and Java are tested for every operating system and CPU.
@@ -140,14 +140,16 @@ Obscure supports Windows, macOS, and Linux, each on x86_64 and aarch64. Every pi
 6. **Update checks:** manual only, or an opt-in automatic check.
 7. **Java source (resolved):** Mojang's own Java runtimes. Adoptium and GitHub are not used for Java.
 8. **Java gaps:** Mojang's runtimes do not cover every system.
-   - ARM Linux has no Mojang runtime, so users install Java themselves.
-   - Apple Silicon and ARM Windows need the Intel runtime under emulation for Minecraft 1.18.2 and older.
+   - ARM Linux has no Mojang runtime. See decision 14.
+   - Apple Silicon and ARM Windows need the Intel runtime under emulation for Minecraft 1.18.2 and older, and for a few later test versions without ARM natives.
    - 32-bit systems stop at Minecraft 1.20.4 on Windows and 1.16.5 on Linux.
 9. **Memory outliers:** one of six Freya spike runs used far more memory than the others (up to about 109 MB), and the cause is unknown. Investigate once the real UI exists.
 10. **Freya on macOS and Linux:** verify its behavior and memory there, including Wayland and X11, once the real UI exists. The spike measured Windows only.
 11. **Release packaging and signing:** decide how to package and sign releases on each platform.
 12. **Non-ASCII folders on Windows:** Java could not load files from a folder whose name uses characters outside the system's language, such as a Japanese username on an English system. Java 8 and Java 25 both failed, so this affects where game files can be stored.
 13. **Long classpaths:** above 24,000 characters on Windows, Obscure passes the classpath in the `CLASSPATH` variable instead of `-cp`. This was measured on Windows only. Verify Forge and NeoForge launches with it when mod loaders are added.
+14. **Minecraft on ARM Linux:** unsupported for now. Mojang ships neither a Java runtime nor LWJGL for it, in any version, so installing stops with a clear error. Supporting it would need LWJGL from a host that is not on the network allowlist.
+15. **Refreshing Java runtimes:** Obscure keeps the runtime it first installed, so it misses Mojang's later security updates. Decide when to look for a newer one, without any background network calls.
 
 ## Suggested build order
 

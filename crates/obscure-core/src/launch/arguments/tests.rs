@@ -117,6 +117,11 @@ fn legacy_versions() {
         "msa",
     ];
     assert_eq!(args(LEGACY, LINUX, &options()), expected);
+
+    // Before 1.6, the game looks in its own folder.
+    let older = LEGACY.replace(r#""assets": "legacy""#, r#""assets": "pre-1.6""#);
+    let resources = native("my games/resources");
+    assert!(has(&args(&older, LINUX, &options()), &resources));
 }
 
 #[test]

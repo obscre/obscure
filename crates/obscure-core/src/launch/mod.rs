@@ -4,7 +4,7 @@
 //! Builds the arguments that start Minecraft.
 
 mod arguments;
-mod rules;
+pub(crate) mod rules;
 mod version;
 
 pub use arguments::{Account, LaunchArguments, LaunchOptions, launch_arguments};

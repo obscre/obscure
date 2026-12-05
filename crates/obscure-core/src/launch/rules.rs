@@ -50,7 +50,7 @@ impl Platform {
 }
 
 #[derive(Debug, Deserialize)]
-pub(super) struct Rule {
+pub(crate) struct Rule {
     action: Action,
     os: Option<OsRule>,
     #[serde(default)]
@@ -75,7 +75,7 @@ struct OsRule {
 }
 
 /// The last matching rule decides. Without rules, everything is allowed.
-pub(super) fn allowed(rules: &[Rule], platform: Platform, custom_resolution: bool) -> bool {
+pub(crate) fn allowed(rules: &[Rule], platform: Platform, custom_resolution: bool) -> bool {
     let matching = rules
         .iter()
         .rfind(|rule| rule.matches(platform, custom_resolution));
@@ -122,7 +122,7 @@ impl OsRule {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(crate) mod tests {
     use super::*;
 
     pub const ALL: [Platform; 6] = {

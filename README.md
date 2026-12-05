@@ -1,6 +1,6 @@
 # Obscure
 
-A lightweight, fully native Minecraft: Java Edition launcher, written in Rust for Windows, macOS, and Linux.
+A lightweight, fully native Minecraft: Java Edition launcher, written in Rust for Windows, macOS, and Linux. ARM Linux is not supported yet, because Mojang ships no ARM Linux build of the game's native library.
 
 **Obscure is in early development and cannot launch the game yet.** The plan is in [docs/SPEC.md](docs/SPEC.md).
 

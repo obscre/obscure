@@ -87,6 +87,27 @@ impl Client {
         Err(Error::TooManyRedirects)
     }
 
+    /// For the few lists that have no published hash. Their only protection is
+    /// HTTPS, so everything else must be a [`Download`](super::Download).
+    pub(crate) async fn fetch_unverified(
+        &self,
+        profile: Profile,
+        url: &str,
+        limit: usize,
+    ) -> Result<Vec<u8>> {
+        let mut response = self.get(profile, url).await?;
+        let mut data = Vec::new();
+        while let Some(chunk) = response.chunk().await? {
+            if data.len() + chunk.len() > limit {
+                return Err(Error::TooLarge {
+                    limit: limit as u64,
+                });
+            }
+            data.extend_from_slice(&chunk);
+        }
+        Ok(data)
+    }
+
     /// Waits until fewer than [`MAX_PARALLEL`] downloads are running.
     pub(super) async fn slot(&self) -> OwnedSemaphorePermit {
         let slot = self.slots.clone().acquire_owned().await;
@@ -103,7 +124,7 @@ fn retry_after(response: &Response) -> Option<Duration> {
 #[cfg(test)]
 impl Client {
     /// Sends requests for `hosts` to this computer, over plain HTTP.
-    pub(super) fn for_tests(hosts: &[&str]) -> Self {
+    pub(crate) fn for_tests(hosts: &[&str]) -> Self {
         let local = std::net::SocketAddr::from(([127, 0, 0, 1], 0));
         let mut builder = reqwest::Client::builder().no_proxy();
         for host in hosts {
